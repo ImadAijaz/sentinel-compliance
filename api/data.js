@@ -901,7 +901,45 @@ module.exports = async (req, res) => {
       const fac = String(b.facility || "").trim();
       if (!FAC_DIR[fac]) { res.status(400).json({ error: "unknown facility", got: fac }); return; }
 
-      if (facilityAction === "list") {
+            if (facilityAction === "inventory") {
+        // Read only. Keep historical material out of the active credential feed.
+        const root = docsRoot(), headers = { Authorization: "Bearer " + token };
+        const pending = [{ url: root + "/root:/" + encPath(baseFor(fac)), prefix: "" }];
+        const files = [], errors = [];
+        async function visit({ url, prefix }) {
+          let page = url + ":/children?$select=id,name,file,folder,size,webUrl&$top=200";
+          while (page) {
+            if (new URL(page).origin !== new URL(root).origin) throw Error("Unexpected pagination origin");
+            const r = await fetch(page, { headers });
+            if (!r.ok) { errors.push(prefix || fac); return; }
+            const body = await r.json();
+            for (const item of body.value) {
+              const path = prefix + item.name;
+              if (item.folder) {
+                if (!/^zz\./i.test(item.name)) pending.push({ url: root + "/root:/" + encPath(baseFor(fac) + "/" + path), prefix: path + "/" });
+                continue;
+              }
+              if (!item.file || !/^https:\/\//i.test(item.webUrl || "")) continue;
+              const row = { path, url: item.webUrl, size: item.size, hash: (item.file.hashes || {}).quickXorHash || "" };
+              files.push(row);
+              if (/\.zip$/i.test(path) && item.size <= 10000000) {
+                try {
+                  const key = item.id;
+                  const z = await fetch(root + "/items/" + encodeURIComponent(key) + "/content", { headers });
+                  if (!z.ok) throw Error("Archive unavailable");
+                  const zip = await require("jszip").loadAsync(Buffer.from(await z.arrayBuffer()));
+                  row.members = Object.values(zip.files).filter(f => !f.dir && !/^__MACOSX\//.test(f.name)).map(f => f.name).slice(0,1000);
+                } catch (_) { errors.push(path); }
+              }
+            }
+            page = body["@odata.nextLink"];
+          }
+        }
+        while (pending.length) await Promise.all(pending.splice(0, 5).map(visit));
+        res.setHeader("Cache-Control", "private, no-store");
+        res.status(200).json({ files, errors }); return;
+      }
+if (facilityAction === "list") {
         const r = await fetch(docsRoot() + "/root:/" + encPath(baseFor(fac)) + ":/children?$select=name,folder&$top=400", { headers: { Authorization: "Bearer " + token } });
         if (!r.ok) { res.status(r.status).json({ error: "list HTTP " + r.status, detail: (await r.text()).slice(0, 160) }); return; }
         const all = ((await r.json()).value || []).filter(x => x.folder).map(x => x.name);
