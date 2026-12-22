@@ -2111,6 +2111,37 @@
       grid.insertBefore(fbin, grid.firstChild);
       const fmf = el("div", "tile tile-add");
       fmf.innerHTML = '<div class="add-plus">📁</div><div class="tile-nm">Add / manage folders</div><div class="tile-meta">Create or delete folders in OneDrive</div>';
+      const library = el("button", "tile tile-add");
+      library.innerHTML = '<div class="tile-nm">All SharePoint files</div><div class="tile-meta">Live inventory including history and ZIP contents</div>';
+      library.onclick = async () => {
+        const title = "All SharePoint files · " + esc(fent);
+        openModal(title, '<div id="liveInventory">Reading facility folders…</div>');
+        const host = document.getElementById("liveInventory");
+        try {
+          const response = await fetch("/api/data?facility=inventory", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({facility: fent}) });
+          if (!response.ok) throw Error("Inventory unavailable (" + response.status + ")");
+          const { files, errors } = await response.json();
+          const grouped = new Map();
+          for (const f of files.sort((a,b) => a.path.localeCompare(b.path))) {
+            const key = f.hash ? f.size + ":" + f.hash : f.url;
+            if (!grouped.has(key)) grouped.set(key, []);
+            grouped.get(key).push(f);
+          }
+          host.innerHTML = '<p>Live storage inventory. Historical files are included. Listing a file does not verify a credential. Similar copies are grouped by size and SharePoint hash.</p><input type="search" aria-label="Filter facility files" placeholder="Search files and ZIP contents" style="width:100%;padding:10px"><p role="status"></p><div></div>';
+          const field = host.querySelector("input"), list = host.lastElementChild;
+          function draw() {
+            const q = field.value.trim().toLowerCase();
+            const hits = [...grouped.values()].filter(g => g.some(f => [f.path,...(f.members || [])].join(" ").toLowerCase().includes(q)));
+            host.querySelector('[role="status"]').textContent = hits.length + " groups · " + files.length + " file paths" + (errors.length ? " · Incomplete listing: " + errors.join(", ") : "");
+            list.innerHTML = hits.map(g => {
+              const members = g.find(f => f.members && f.members.length);
+              return '<section style="border-top:1px solid var(--hair);padding:12px 0;overflow-wrap:anywhere">' + g.map(f => '<a style="display:block;color:inherit;text-decoration:underline;margin-bottom:6px" target="_blank" rel="noopener noreferrer" href="' + esc(f.url) + '">' + esc(f.path) + '</a>').join("") + (members ? '<b>Inside ZIP · open archive above</b>' + members.members.map(n => '<div>' + esc(n) + '</div>').join("") : '') + '</section>';
+            }).join("");
+          }
+          field.oninput = draw; draw();
+        } catch (err) { host.textContent = "Could not load live inventory. " + err.message; }
+      };
+      grid.insertBefore(library, grid.firstChild);
       fmf.onclick = () => openFacilityFolders(fent);
       grid.insertBefore(fmf, grid.firstChild);
       // No "Sync documents" tile. Document syncing is automatic — the master folder is pulled
