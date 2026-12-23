@@ -152,6 +152,7 @@
   // ---------- data assembly ----------
   // The scanner provides evidence. Only tracked obligations belong in renewal totals.
   let referenceFiles = [];
+  let supportingIndexLoaded = false;
   function proofName(i) {
     const raw = String(i.fileLink || '').split('?')[0].split('/').pop();
     try { return decodeURIComponent(raw) || i.uploadName || i.category || ''; } catch (_) { return raw; }
@@ -283,6 +284,7 @@
     const tracked=DATA.filter(i=>i.scope==='facility' && i.entity===site);
     const docs=tracked.concat(referenceFiles.map(r=>r.item).filter(i=>i.scope==='facility' && i.entity===site));
     if (!docs.length) return;
+    if (CLOUD && !supportingIndexLoaded) c.appendChild(el('p','item-sub','Partial view · The supporting file index has not loaded yet. Check the live SharePoint folder before treating a file as missing.'));
     const box=el('section','glass');box.style.cssText='border:1px solid var(--hair);border-radius:16px;padding:16px 18px;margin:12px 0';
     const find=re=>docs.find(i=>re.test(proofName(i)) && fileViewerUrl(i));
     let count=0;
@@ -309,7 +311,7 @@
     if(fire) note('Fire inspection · confirm final clearance','Compare the original findings with the September reinspection. Request written closure for any unmatched entries.',[find(/fire inspection.06.18.2026|fire.inspection.07.02.2026/i),fire]);
     const transfer=find(/hospital transfer agreement/i);
     if(transfer) note('Hospital transfer · confirm continuation','Check the renewal clause and request confirmation that coverage continues.',[transfer]);
-    else if(site==='Castle Hills ER') note('Hospital transfer · locate signed agreement','No clearly named agreement in the indexed files. Check the full SharePoint inventory and binder before requesting a replacement.');
+    else if(site==='Castle Hills ER' && supportingIndexLoaded) note('Hospital transfer · locate signed agreement','No clearly named agreement in the indexed files. Check the full SharePoint inventory and binder before requesting a replacement.');
     for(const i of tracked){
       const st=computeStatus(i);
       if(['expired','critical','due'].includes(st.key)) note(i.category+' · '+st.label,'Tracker date '+i.expires+'. Confirm the term on the current document.',[i]);
@@ -2523,9 +2525,9 @@
       '<div class="drawer-body">' +
       (it.authority ? f("Issuing authority", esc(it.authority)) : "") +
       (it.number ? f("ID / License number", esc(it.number)) : "") +
-      f("Expires", it.expires ? fmtD(it.expires) : (it.permanent ? "No expiry (permanent / on file)" : "—")) +
-      (st.startBy && st.key !== "permanent" ? f("Start renewal by", fmtD(st.startBy.toISOString().slice(0, 10)) + ' <span class="item-sub">(lead ' + (it.renewalLeadDays || 60) + ' days)</span>') : "") +
-      (it.issued ? f("Issued / signed", fmtD(it.issued)) : "") +
+      f(it.scope==='other' ? 'Next due' : it.supplemental && !it._edited ? 'Scanned date · verify' : 'Expires', it.expires ? fmtD(it.expires) : (it.permanent ? "No expiry (permanent / on file)" : "—")) +
+      (st.startBy && st.key !== "permanent" ? f(it.scope==='other' ? 'Start follow-up by' : 'Start renewal by', fmtD(st.startBy.toISOString().slice(0, 10)) + ' <span class="item-sub">(lead ' + (it.renewalLeadDays || 60) + ' days)</span>') : "") +
+      (it.issued ? f(it.scope==='other' ? 'Original tracker date' : 'Issued / signed', fmtD(it.issued)) : "") +
       (it.docStatus ? f("Document status", esc(it.docStatus)) : "") +
       (it.notes ? f("Notes", esc(it.notes)) : "") +
       f("Scope", esc(it.scope) + (it.active === false ? " · inactive" : "")) +
@@ -3221,6 +3223,7 @@
     ATTACHMENTS = (u && u.attachments) ? u.attachments : u;
     // Replace LIVE_SUPP with the freshly received supplementals (handles adds + deletes).
     LIVE_SUPP = (u && Array.isArray(u.supplemental)) ? u.supplemental : [];
+    supportingIndexLoaded = Array.isArray(u.supplemental);
     buildData();          // rebuilds DATA and re-applies ATTACHMENTS via attachUploads()
   }
   function handleDeepLink() {
