@@ -216,6 +216,14 @@
     }
     // Exclude the very same proof already represented by an obligation for this owner.
     const linked = new Set(active.filter(i=>i.isFile && i.fileLink).map(i=>owner(i)+'|'+i.fileLink));
+    // A reviewed permit has a real expiry. Represent its copies once per site.
+    for(const r of refs.values()) {
+      const i=r.item;
+      if(i.scope==='facility' && i.entity==='Castle Hills ER' && /city of carrollton alarm permit.01.18.2027/i.test(proofName(i)) && !active.some(x=>x.scope===i.scope && x.entity===i.entity && /alarm permit/i.test(x.category))) {
+        active.push({...i,category:'City of Carrollton Alarm Permit',expires:'2027-01-18',permanent:false,pending:false,datedRecord:false,phaseIdx:0});
+        r.files.clear();
+      }
+    }
     referenceFiles = [...refs.values()].filter(r=>{
       for(const [k,f] of r.files) if(linked.has(owner(f)+'|'+f.fileLink)) r.files.delete(k);
       if(!r.files.size) return false;
@@ -243,8 +251,8 @@
     const refs = referenceFiles.filter(r => r.item.scope === tab && cardName(r.item) === entity && (tab!=='staff' || state.facility==='all' || r.item.facility===state.facility) && (state.showInactive || r.item.active !== false));
     if (!refs.length) return;
     const box = el('section','glass'); box.style.cssText = 'padding:16px;margin:12px 0;border-radius:16px';
-    box.innerHTML = '<strong>Supporting files</strong><small style="display:block;margin:4px 0 10px">Separate from renewal counts. Matching filenames are grouped with their source links.</small><input type="search" aria-label="Find a supporting file" placeholder="Search supporting files" style="padding:8px 12px;width:100%;max-width:390px;border-radius:9px;border:1px solid var(--hair);background:transparent;color:inherit">';
-    const folders = el('div');box.appendChild(folders);c.appendChild(box);
+    box.innerHTML = '<div class="sd-head" style="padding:0 0 5px">Supporting files<input type="search" aria-label="Find a supporting file" placeholder="Search files" style="padding:9px 12px;width:min(100%,320px);font:normal 14px system-ui;border-radius:9px;border:1px solid var(--hair);background:transparent;color:inherit"></div>';
+    const folders = el('div','sd-library');box.appendChild(folders);c.appendChild(box);
     const field = box.querySelector('input');
     function draw() {
       folders.replaceChildren(); const buckets = new Map();
@@ -256,8 +264,8 @@
       }
       if (!buckets.size) folders.textContent = 'No matching supporting files.';
       for (const [label,rows] of [...buckets].sort((a,b)=>a[0]==='QAPI meetings'?-1:b[0]==='QAPI meetings'?1:a[0].localeCompare(b[0]))) {
-        const d = el('details'); d.style.cssText='padding:10px 0;border-bottom:1px solid var(--hair)'; d.open=!!field.value;
-        d.innerHTML='<summary style="cursor:pointer;font-weight:650">'+esc(label)+' · '+rows.length+'</summary>';
+        const d=el('details');d.open=!!field.value;
+        d.innerHTML='<summary><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/><path d="M3 9h18"/></svg>'+esc(label)+'<span>'+rows.length+' ›</span></summary>';
         const sections = new Map();
         for (const r of rows.sort((a,b)=>proofName(a.item).localeCompare(proofName(b.item)))) {
           const n=proofName(r.item), year=(n.match(/20[12]\d/)||['Undated'])[0];
@@ -280,27 +288,58 @@
     }
     field.oninput=draw; draw();
   }
+  function dateStyles(){
+    if(document.getElementById('dateViewCss'))return;
+    const css=document.createElement('style');css.id='dateViewCss';css.textContent=`
+    .sd-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:16px;align-items:start;margin:14px 0}
+    .sd-card{min-width:0;border:1px solid var(--hair);border-radius:15px;overflow:hidden;background:var(--surface-solid);color:inherit}
+    .sd-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 18px;font-size:17px;font-weight:700;flex-wrap:wrap}
+    .sd-line{width:100%;display:grid;grid-template-columns:116px minmax(0,1fr) auto;align-items:center;gap:12px;text-align:left;border:none;border-top:1px solid var(--hair);padding:11px 16px;background:transparent;color:inherit;font:inherit;font-size:14px;line-height:1.35;overflow-wrap:anywhere}
+    button.sd-line{cursor:pointer}button.sd-line:hover,.sd-library summary:hover{background:#0d948812}.sd-date{font-weight:650;font-variant-numeric:tabular-nums}.sd-line small{display:block;font-size:12px;opacity:.76;font-weight:450;margin-top:2px}.sd-tag{display:inline-flex;justify-content:center;align-items:center;border-radius:6px;padding:5px 8px;font-size:10.5px;font-weight:750;letter-spacing:.035em;text-transform:uppercase;white-space:nowrap;background:#e8edf4;color:#394860}.sd-tag.expired{background:#a60926;color:white}.sd-tag.critical{background:#d11a32;color:white}.sd-tag.due{background:#ffebbe;color:#834100}.sd-tag.good{background:#dcf5ed;color:#00664c}.sd-tag.late{background:#ffe1e4;color:#a6162c}.sd-ref{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}.sd-ref a,.sd-ref button{border:none;color:inherit;font-size:12px;text-decoration:underline;text-underline-offset:3px;cursor:pointer;background:none;padding:2px 0;margin-right:10px}
+    .sd-library{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,245px),1fr));gap:9px;margin-top:12px;align-items:start}.sd-library>details{border:1px solid var(--hair);border-radius:10px;overflow:hidden}.sd-library>details[open]{grid-column:1/-1}.sd-library>details>summary{display:flex;align-items:center;gap:10px;padding:14px;cursor:pointer;font-size:14px;font-weight:600}.sd-library>details>summary::-webkit-details-marker{display:none}.sd-library summary svg{color:#119589;flex:none}.sd-library summary span{margin-left:auto;font-size:12px;opacity:.75}.sd-library details[open]>summary{background:#0d94880d}.sd-library button{max-width:100%;overflow-wrap:anywhere}.sd-library details details{padding:5px 12px}
+    @media(max-width:600px){.sd-line{padding:10px;gap:6px;grid-template-columns:98px minmax(0,1fr);font-size:13px}.sd-line>.sd-tag{grid-row:2;grid-column:1;justify-self:start}.sd-line>div:nth-child(2){grid-row:1/3;grid-column:2}.sd-head{font-size:16px;padding:12px}}
+    `;document.head.appendChild(css);
+  }
+  function expiryList(site,items,root){
+    const box=el('section','sd-card');const head=el('div','sd-head',esc(root?site:'Expiration dates'));
+    if(root){const go=el('button','flow-node','View facility →');go.onclick=()=>navigate([site]);head.appendChild(go)}
+    box.appendChild(head);
+    const dates=items.filter(i=>i.expires).sort((a,b)=>String(a.expires).localeCompare(String(b.expires)));
+    for(const i of dates){
+      const st=computeStatus(i),unverified=!i.isFile&&!i.centralProof;
+      const title=i.category.replace('Consultant Pharmacist License','Pharmacist license').replace('City of Carrollton Alarm Permit','Alarm permit').replace('DEA for Facility License','DEA registration');
+      const line=el('button','sd-line','<div class="sd-date">'+esc(fmtD(i.expires))+'<small>'+(unverified?'Tracker only':'Expires')+'</small></div><div><strong>'+esc(title)+'</strong>'+(i.number?'<small>#'+esc(i.number)+'</small>':'')+'</div><span class="sd-tag '+(unverified?'':st.key)+'">'+(unverified?'Verify proof':st.key==='good'?'Current':esc(st.label))+'</span>');
+      line.onclick=()=>openDrawer(i,false);box.appendChild(line);
+    }
+    if(!dates.length)box.appendChild(el('p','item-sub','No matching expiration dates.'));
+    return box;
+  }
   function reviewPanel(c, site) {
     const tracked=DATA.filter(i=>i.scope==='facility' && i.entity===site);
     const docs=tracked.concat(referenceFiles.map(r=>r.item).filter(i=>i.scope==='facility' && i.entity===site));
     if (!docs.length) return;
     if (CLOUD && !supportingIndexLoaded) c.appendChild(el('p','item-sub','Partial view · The supporting file index has not loaded yet. Check the live SharePoint folder before treating a file as missing.'));
-    const box=el('section','glass');box.style.cssText='border:1px solid var(--hair);border-radius:16px;padding:16px 18px;margin:12px 0';
+    const box=el('section','sd-card');
     const find=re=>docs.find(i=>re.test(proofName(i)) && fileViewerUrl(i));
     let count=0;
-    function note(title,body,proofs=[]) {
+    function note(title,body,proofs=[]){
+      const key=title.split(' · ')[0], refs=proofs.filter(Boolean),i=refs[0];
+      let tag='Verify',type='',date='Verify date',caption='No confirmed expiry';
+      if(key==='COLA'){date='Oct 29, 2026';caption='Nov 14, 2026';tag='Past due';type='late';body='Verify signed plan and response receipts. See pages 3 and 5.';title='COLA response deadlines'}
+      else if(key==='Laboratory'){date='Dec 5, 2026';caption='Due';tag='Past due';type='late';body='Check for a later certificate or revised schedule.';title='Sysmex verification'}
+      else if(key==='Pharmacy'){title='Signed pharmacy attestation';body='Locate the signed copy and receipt.'}
+      else if(key==='Fire inspection'){title='Fire clearance';body='Confirm closure of inspection findings.'}
+      else if(key==='Hospital transfer'){title='Hospital transfer agreement';body=refs.length?'Verify continued coverage.':'Locate the signed agreement.'}
+      else if(i&&i.expires&&i.isFile){const st=computeStatus(i);date=fmtD(i.expires);caption='Expires';tag=st.label;type=st.key;body='Check for a renewal.';title=key}
+      else {title=key;tag='Missing proof';body='Link the source document.';if(i&&i.expires){date=fmtD(i.expires);caption='Tracker only'}}
       count++;
-      const row=el('div'); row.style.cssText='padding:11px 0;border-top:1px solid var(--hair);line-height:1.5;overflow-wrap:anywhere';
-      row.innerHTML='<strong>'+esc(title)+'</strong><div style="margin:3px 0;font-size:14px">'+esc(body)+'</div>';
-      for (const i of proofs.filter(Boolean)) {
-        const url=fileViewerUrl(i);
-        if(url && i.isFile){const link=el('a','',esc(proofName(i))+' ↗');link.href=url;link.target='_blank';link.rel='noopener noreferrer';link.style.cssText='display:block;font-size:13px;color:inherit;text-decoration:underline;padding-top:4px';row.appendChild(link)}
-        else {const btn=el('button','flow-node','View tracker record');btn.onclick=()=>openDrawer(i,false);row.appendChild(btn)}
-      }
+      const row=el('div','sd-line');row.style.order=type==='expired'?1:type==='critical'?2:type==='late'?3:4;
+      row.innerHTML='<div class="sd-date">'+esc(date)+'<small>'+esc(caption)+'</small></div><div><strong>'+esc(title)+'</strong><small>'+esc(body)+'</small><div class="sd-ref"></div></div><span class="sd-tag '+type+'">'+esc(tag)+'</span>';
+      const tools=row.querySelector('.sd-ref');
+      refs.forEach((f,n)=>{const url=fileViewerUrl(f);if(url&&f.isFile){const a=el('a','',(/re.inspection/i.test(proofName(f))?'Reinspection':key==='COLA'?'Survey report':key==='Laboratory'?(n?'Service record':'QA report'):key==='Fire inspection'?'Inspection':'Open file')+' ↗');a.href=url;a.title=proofName(f);a.target='_blank';a.rel='noopener noreferrer';tools.appendChild(a)}else{const btn=el('button','','Open record →');btn.onclick=()=>openDrawer(f,false);tools.appendChild(btn)}});
       box.appendChild(row);
     }
-    const permit=find(/alarm permit.01.18.2027/i);
-    if (permit && !docs.some(i=>/alarm permit/i.test(proofName(i)) && /202[89]|203\d/.test(proofName(i)))) note('Alarm permit · check renewal','The reviewed permit runs through January 18, 2027. See Other → Permits for its tracker. Check for a replacement.',[permit]);
+    box.style.cssText='display:flex;flex-direction:column';
     const report=find(/cola_10_15_2026_survey report/i);
     if(report) note('COLA · verify the survey response','Open the October 15 survey report. Page 3 lists the signed plan due October 29 and supporting documentation due November 14, 2026. Page 5 is the blank signature form. Ask for submission receipts and the current accreditation certificate. These are response deadlines, not an accreditation expiry.',[report]);
     const att=find(/pharm in charge.attestation.06.15.2026/i);
@@ -317,9 +356,8 @@
       if(['expired','critical','due'].includes(st.key)) note(i.category+' · '+st.label,'Tracker date '+i.expires+'. Confirm the term on the current document.',[i]);
       else if(!i.isFile && !i.centralProof) note(i.category+' · proof needed','Open the tracker record. The actual document still needs to be linked.',[i]);
     }
-    if(!count)return;
-    const head=el('div','','<strong style="font-size:18px">Needs attention · '+esc(site)+'</strong><p style="font-size:13px;margin:5px 0 12px">Review prompts based on the available files. Check for later responses before requesting replacements.</p>');
-    box.prepend(head);c.appendChild(box);
+    const pair=el('div','sd-grid');pair.appendChild(expiryList(site,tracked,false));
+    box.prepend(el('div','sd-head','Needs attention <span class="sd-tag">'+count+' to check</span>'));if(count)pair.appendChild(box);c.appendChild(pair);
   }
   function buildData() {
     const seed = (window.SENTINEL_SEED && window.SENTINEL_SEED.items) || [];
@@ -776,7 +814,7 @@
       '<button id="qClear" class="q-clear" title="Clear search"' + (state.search ? '' : ' style="display:none"') + '>×</button></div>' +
       '<select class="ctrl" id="sortF" title="Sort by">' + sorts.map(([v, lab]) => '<option value="' + v + '"' + ((state.sort || "name") === v ? " selected" : "") + '>Sort: ' + lab + '</option>').join("") + '</select>' +
       '<select class="ctrl" id="catF"><option value="">All categories</option>' + cats.map(c => '<option' + (state.category === c ? " selected" : "") + '>' + esc(c) + '</option>').join("") + '</select>' +
-      (state.tab !== "provider" ? (function () { var its = tabItems(state.tab); var fc = function (fac) { var s = {}; its.forEach(function (i) { var f = i.scope === "staff" ? i.facility : i.entity; if (fac === "all" || f === fac) s[i.scope==='staff' ? cardName(i) : i.entityKey] = 1; }); return Object.keys(s).length; }; var facilities = Array.from(new Set([].concat((window.SENTINEL_SEED && window.SENTINEL_SEED.facilities) || [], ["Urgent Care Ennis", "Urgent Care Plano"], its.map(function(i){return i.scope === "staff" ? i.facility : i.entity;}).filter(Boolean)))); var options = [["all", "All"]].concat(facilities.map(function(f){return [f, f.replace(/^(Urgent Care )/, "UC ").replace(/ ER$/, "")];})); return '<div class="chips" id="facChips">' + options.map(function (o) { return '<button class="chip' + (state.facility === o[0] ? " on" : "") + '" data-f="' + esc(o[0]) + '">' + esc(o[1]) + ' <span class="c">' + fc(o[0]) + '</span></button>'; }).join("") + '</div>'; })() : '') +
+      (state.tab !== "provider" ? (function () { var its = tabItems(state.tab); var fc = function (fac) { var s = {}; its.forEach(function (i) { var f = i.scope === "staff" ? i.facility : i.entity; if (fac === "all" || f === fac) s[i.scope==='staff' ? cardName(i) : i.entityKey] = 1; }); return Object.keys(s).length; }; var facilities = Array.from(new Set([].concat((window.SENTINEL_SEED && window.SENTINEL_SEED.facilities) || [], ["Urgent Care Ennis", "Urgent Care Plano"], its.map(function(i){return i.scope === "staff" ? i.facility : i.entity;}).filter(Boolean)))); if(state.tab==='facility') facilities=facilities.filter(n=>!/^Urgent Care (Ennis|Plano)$/i.test(n)); var options = [["all", "All"]].concat(facilities.map(function(f){return [f, f.replace(/^(Urgent Care )/, "UC ").replace(/ ER$/, "")];})); return '<div class="chips" id="facChips">' + options.map(function (o) { return '<button class="chip' + (state.facility === o[0] ? " on" : "") + '" data-f="' + esc(o[0]) + '">' + esc(o[1]) + ' <span class="c">' + fc(o[0]) + '</span></button>'; }).join("") + '</div>'; })() : '') +
       (state.tab === "provider" || state.tab === "staff" ? '<label class="toggle-pill"><input type="checkbox" id="inact"' + (state.showInactive ? " checked" : "") + '> Show inactive</label>' : '') +
       '<div class="spacer" style="flex:1"></div>' +
       '<div class="seg" id="viewSeg">' +
@@ -1023,11 +1061,7 @@
   }
 
   function renderFacility(c, arr) {
-    const knownFacilities = Array.from(new Set([].concat(
-      (window.SENTINEL_SEED && window.SENTINEL_SEED.facilities) || [],
-      ["Urgent Care Ennis", "Urgent Care Plano"],
-      arr.map(i => i.entity).filter(Boolean)
-    )));
+    const knownFacilities = [...new Set(arr.map(i=>i.entity).filter(Boolean))];
     const facs = state.facility === "all" ? knownFacilities : [state.facility];
     const sel = el("div", "fac-selector");
     ["all"].concat(knownFacilities).forEach(f => {
@@ -2213,6 +2247,7 @@
       .catch(e => toast("Remove failed: " + (e.message || e)));
   }
   function renderHierarchy(c, arr, tab) {
+    dateStyles();
     if (!state.drill || state._drillTab !== tab) { state.drill = []; state._drillTab = tab; }
     let sg = subgroupsFor(tab);
     if (tab === 'provider' || tab === 'staff' || tab === 'other') {
@@ -2234,7 +2269,7 @@
     // Do not pretend an empty checklist is survey-ready, or inject it into filtered results.
     if (tab === "facility" && !state.status && !state.category && !(state.search || "").trim()) {
       const sites = (window.SENTINEL_SEED && window.SENTINEL_SEED.facilities) || [];
-      sites.forEach(name => {
+      sites.filter(n=>!/^Urgent Care (Ennis|Plano)$/i.test(n)).forEach(name => {
         if (state.facility === "all" || state.facility === name) groups[name] = groups[name] || [];
       });
     }
@@ -2284,7 +2319,10 @@
         bin.onclick = openRecycleBin;
         grid.appendChild(bin);
       }
-      sortedEntityNames(groups).forEach((name, i) => grid.appendChild(entityTile(name, groups[name], tab, i + 1)));
+      if(tab==='facility'){
+        grid.className='sd-grid';
+        sortedEntityNames(groups).forEach(name=>{if(groups[name].length)grid.appendChild(expiryList(name,groups[name],true))});
+      }else sortedEntityNames(groups).forEach((name, i) => grid.appendChild(entityTile(name, groups[name], tab, i + 1)));
       if (!grid.children.length) grid.innerHTML = '<div class="hempty">No matching items.</div>';
     } else {
       const entity = state.drill[0];
