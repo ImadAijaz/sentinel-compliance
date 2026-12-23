@@ -356,7 +356,7 @@
       else if(key==='Fire inspection'){title='Fire clearance';body='Confirm closure of inspection findings.'}
       else if(key==='Hospital transfer'){title='Hospital transfer agreement';body=refs.length?'Verify continued coverage.':'No signed copy identified. Check the binder.'}
       else if(i&&i.expires&&i.isFile){const st=computeStatus(i);date=fmtD(i.expires);caption='Expires';tag=st.label;type=st.key;body='Check for a renewal.';title=key}
-      else {title=key+(i&&i.number?' #'+i.number:'');tag='Missing proof';type='due';date='No file';caption='Tracker only';body=/x-ray/i.test(key)?'Link the radiation registration certificate and verify expiry.':'Link the source document.';if(i&&i.expires){date=fmtD(i.expires);caption='Tracker only'}}
+      else {title=key+(i&&i.number&&!/EIN/i.test(key)?' #'+i.number:'');tag='Missing proof';type='due';date='No file';caption='Tracker only';body=/x-ray/i.test(key)?'Link the radiation registration certificate and verify expiry.':'Link the source document.';if(i&&i.expires){date=fmtD(i.expires);caption='Tracker only'}}
       count++;
       const row=el('div','sd-line');row.style.order=type==='expired'?1:type==='critical'?2:type==='late'?3:4;
       row.innerHTML='<div class="sd-date">'+esc(date)+'<small>'+esc(caption)+'</small></div><div><strong>'+esc(title)+'</strong><small>'+esc(body)+'</small><div class="sd-ref"></div></div><span class="sd-tag '+type+'">'+esc(tag)+'</span>';
@@ -367,7 +367,7 @@
     box.style.cssText='display:flex;flex-direction:column';
     const report=find(/cola_10_15_2026_survey report/i);
     if(report){
-      if(!tracked.some(i=>/cola/i.test(i.category)&&i.isFile)) note('COLA · COLA accreditation #31070','Locate the current certificate. The Oct 15 survey does not establish expiry.',[report]);
+      if(!tracked.some(i=>/cola/i.test(i.category)&&i.isFile&&/certificat/i.test(proofName(i))&&!/survey/i.test(proofName(i)))) note('COLA · COLA accreditation #31070','Locate the current certificate. The Oct 15 survey does not establish expiry.',[report]);
       note('COLA · COLA signed improvement plan','Check submission receipt. Page 5 contains a blank form.',[report]);
       note('COLA · COLA supporting documentation','Confirm delivery of corrective evidence. See page 3.',[report]);
     }
