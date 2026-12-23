@@ -110,7 +110,7 @@
     }
     const days = Math.round((exp - today()) / DAY);
     let key, label;
-    if (days < 0) { key = "expired"; label = "Expired"; }
+    if (days < 0) { key = "expired"; label = it.scope === "other" ? "Past due" : "Expired"; }
     else if (days <= 30) { key = "critical"; label = "Critical"; }
     else if (days <= 90) { key = "due"; label = "Due soon"; }
     else { key = "good"; label = "Good"; }
@@ -150,6 +150,142 @@
   }
 
   // ---------- data assembly ----------
+  // The scanner provides evidence. Only tracked obligations belong in renewal totals.
+  let referenceFiles = [];
+  function proofName(i) {
+    const raw = String(i.fileLink || '').split('?')[0].split('/').pop();
+    try { return decodeURIComponent(raw) || i.uploadName || i.category || ''; } catch (_) { return raw; }
+  }
+  function referenceGroup(i) {
+    const n = (i.category + ' ' + proofName(i)).replace(/[_-]/g,' ');
+    if (/\b(email|e mail|correspondence)\b/i.test(n)) return 'Correspondence';
+    if (/\b(govern|governing|board meeting)\b/i.test(n)) return 'Governing board';
+    if (/\b(qapi|qi|quality improvement)\b/i.test(n)) return 'QAPI meetings';
+    if (/\b(data|numbers|scorecard|statistics)\b/i.test(n)) return 'Monthly data';
+    if (/\b(quality assurance|sysmex|lab|clia|cola|calibration|api)\b/i.test(n)) return 'Laboratory reports';
+    if (/\b(pharm\w*|tsbp|attestation|medication)\b/i.test(n)) return 'Pharmacy records';
+    if (/\b(fire\w*|alarm|inspection|sprinkler|backflow)\b/i.test(n)) return 'Inspections and safety';
+    if (/\b(agreement|contract|agrmnt|addendum)\b/i.test(n)) return 'Agreements';
+    if (/\b(meeting|mtg|minutes|agenda)\b/i.test(n)) return 'Staff meetings';
+    if (/\b(license|verification|permit|certificate|registration|dmv|lic)\b/i.test(n)) return 'Credential history';
+    if (/\b(staff|provider|roster|leadership)\b/i.test(n)) return 'People and rosters';
+    return 'Other supporting files';
+  }
+  function organizeRecords(rows) {
+    const active = [], seen = new Set(), refs = new Map();
+    for (const i of rows) {
+      const site = [i.scope,i.entityKey,i.entity,i.staffFacility,i.facility,i.active].join('|');
+      const name = proofName(i), cat = i.category || '';
+      const supplemental = i.supplemental || /^(Supplemental document|Dated record |Record document |Superseded copy)/i.test(i.notes || '');
+      const support = supplemental && !i._edited && !i.recurring && !i.cadenceMonths && !i.recurringFromDocument &&
+        (i.scope === 'facility' || (!i.expires && /^(Correspondence|Monthly data|QAPI meetings|Staff meetings|Governing board)$/.test(referenceGroup(i))));
+      if (support) {
+        const key = site + '|' + (i.fileLink ? name.toLowerCase() : i.id);
+        if (!refs.has(key)) refs.set(key, {item:i, files:new Map()});
+        refs.get(key).files.set(i.fileLink || i.id,i);
+        continue;
+      }
+      const id = JSON.stringify([site,cat,i.number,i.authority,i.expires,i.issued,i.fileLink,i.notes,i.pending,i.permanent,i.recurring,i.cadenceMonths]);
+      if (i.fileLink && i.isFile && seen.has(id) && !i._edited) continue;
+      seen.add(id); active.push(i);
+    }
+    referenceFiles = [...refs.values()];
+    return active;
+  }
+  function staffGroup(i) {
+    const n = i.category || '';
+    if (/bls|acls|pals|cpr|training|competenc|orientation|education/i.test(n)) return 'Training and competencies';
+    if (/licen|registr|certif|verification|credential/i.test(n)) return 'Licenses and certifications';
+    if (/health|tb test|vaccin|immun|screen|hepatitis|flu shot/i.test(n)) return 'Health and screening';
+    return 'Employment and personnel';
+  }
+  function opsGroup(i) {
+    const n = i.category || '';
+    if (/qapi/i.test(n)) return 'QAPI meetings';
+    if (/state inspection/i.test(n)) return 'State inspections';
+    if (/meeting/i.test(n)) return 'Board and staff meetings';
+    if (/alarm permit/i.test(n)) return 'Permits';
+    if (/fire|alarm|back flow|sprinkler/i.test(n)) return 'Fire and life safety';
+    return 'Equipment and services';
+  }
+  function fileFolders(c, tab, entity) {
+    const refs = referenceFiles.filter(r => r.item.scope === tab && r.item.entity === entity && (state.showInactive || r.item.active !== false));
+    if (!refs.length) return;
+    const box = el('section','glass'); box.style.cssText = 'padding:16px;margin:12px 0;border-radius:16px';
+    box.innerHTML = '<strong>Supporting files</strong><small style="display:block;margin:4px 0 10px">Separate from renewal counts. Matching filenames are grouped with their source links.</small><input type="search" aria-label="Find a supporting file" placeholder="Search supporting files" style="padding:8px 12px;width:100%;max-width:390px;border-radius:9px;border:1px solid var(--hair);background:transparent;color:inherit">';
+    const folders = el('div');box.appendChild(folders);c.appendChild(box);
+    const field = box.querySelector('input');
+    function draw() {
+      folders.replaceChildren(); const buckets = new Map();
+      for (const r of refs) {
+        const group = referenceGroup(r.item);
+        if (!(group+' '+proofName(r.item)+' '+r.item.category).toLowerCase().includes(field.value.toLowerCase())) continue;
+        if (!buckets.has(group)) buckets.set(group,[]); buckets.get(group).push(r);
+      }
+      if (!buckets.size) folders.textContent = 'No matching supporting files.';
+      for (const [label,rows] of [...buckets].sort((a,b)=>a[0]==='QAPI meetings'?-1:b[0]==='QAPI meetings'?1:a[0].localeCompare(b[0]))) {
+        const d = el('details'); d.style.cssText='padding:10px 0;border-bottom:1px solid var(--hair)'; d.open=!!field.value;
+        d.innerHTML='<summary style="cursor:pointer;font-weight:650">'+esc(label)+' · '+rows.length+'</summary>';
+        const sections = new Map();
+        for (const r of rows.sort((a,b)=>proofName(a.item).localeCompare(proofName(b.item)))) {
+          const n=proofName(r.item), year=(n.match(/20[12]\d/)||['Undated'])[0];
+          const type = /agenda/i.test(n)?'Agendas':/minutes/i.test(n)?'Minutes':/data|numbers/i.test(n)?'Data':'Reports and attachments';
+          const key = label==='QAPI meetings' ? year+' · '+type : year;
+          if(!sections.has(key)) sections.set(key,[]); sections.get(key).push(r);
+        }
+        for (const [key,group] of [...sections].sort((a,b)=>b[0].localeCompare(a[0]))) {
+          const part=el('details');part.style.cssText='margin:9px 0 0 16px';part.open=!!field.value;
+          part.innerHTML='<summary style="cursor:pointer">'+esc(key)+' · '+group.length+'</summary>';
+          for (const r of group) {
+            const row=el('div');row.style.cssText='padding:7px 12px;overflow-wrap:anywhere';
+            const copies=[...r.files.values()];
+            const open=el('button','flow-node',esc(proofName(r.item)));open.style.cssText='white-space:normal;text-align:left;overflow-wrap:anywhere';open.onclick=()=>openFile(r.item);row.appendChild(open);
+            if(copies.length>1){const paths=el('details'); paths.innerHTML='<summary style="cursor:pointer">'+copies.length+' source locations</summary>';for(const f of copies){const link=el('button','flow-node',esc(f.fileLink));link.style.whiteSpace='normal';link.onclick=()=>openFile(f);paths.appendChild(link)}row.appendChild(paths)}
+            part.appendChild(row);
+          }d.appendChild(part);
+        }folders.appendChild(d);
+      }
+    }
+    field.oninput=draw; draw();
+  }
+  function reviewPanel(c, site) {
+    const tracked=DATA.filter(i=>i.scope==='facility' && i.entity===site);
+    const docs=tracked.concat(referenceFiles.map(r=>r.item).filter(i=>i.scope==='facility' && i.entity===site));
+    if (!docs.length) return;
+    const box=el('section','glass');box.style.cssText='border:1px solid var(--hair);border-radius:16px;padding:16px 18px;margin:12px 0';
+    const find=re=>docs.find(i=>re.test(proofName(i)) && fileViewerUrl(i));
+    let count=0;
+    function note(title,body,proofs=[]) {
+      count++;
+      const row=el('div'); row.style.cssText='padding:11px 0;border-top:1px solid var(--hair);line-height:1.5;overflow-wrap:anywhere';
+      row.innerHTML='<strong>'+esc(title)+'</strong><div style="margin:3px 0;font-size:14px">'+esc(body)+'</div>';
+      for (const i of proofs.filter(Boolean)) {
+        const url=fileViewerUrl(i);
+        if(url && i.isFile){const link=el('a','',esc(proofName(i))+' ↗');link.href=url;link.target='_blank';link.rel='noopener noreferrer';link.style.cssText='display:block;font-size:13px;color:inherit;text-decoration:underline;padding-top:4px';row.appendChild(link)}
+        else {const btn=el('button','flow-node','View tracker record');btn.onclick=()=>openDrawer(i,false);row.appendChild(btn)}
+      }
+      box.appendChild(row);
+    }
+    const report=find(/cola_10_15_2026_survey report/i);
+    if(report) note('COLA · verify the survey response','Open the October 15 survey report. Page 3 lists the signed plan due October 29 and supporting documentation due November 14, 2026. Page 5 is the blank signature form. Ask for submission receipts and the current accreditation certificate. These are response deadlines, not an accreditation expiry.',[report]);
+    const att=find(/pharm in charge.attestation.06.15.2026/i);
+    if(att) note('Pharmacy · request signed attestation','Check the June 15, 2026 copy against the signed submission and receipt. The form date is not an expiration date.',[att]);
+    const qa=find(/Quality Assurance Report.11.30.2026.CHER/i);
+    if(qa) note('Laboratory · confirm Sysmex verification','The November 30 report lists December 5, 2026 as the next due date. Locate the subsequent verification or a revised schedule.',[qa,find(/sysmex.*06.05.2026/i)]);
+    const fire=find(/fire.re.inspection.09.(11|22).2026/i);
+    if(fire) note('Fire inspection · confirm final clearance','Compare the original findings with the September reinspection. Request written closure for any unmatched entries.',[find(/fire inspection.06.18.2026|fire.inspection.07.02.2026/i),fire]);
+    const transfer=find(/hospital transfer agreement/i);
+    if(transfer) note('Hospital transfer · confirm continuation','Check the renewal clause and request confirmation that coverage continues.',[transfer]);
+    else if(site==='Castle Hills ER') note('Hospital transfer · locate signed agreement','No clearly named agreement in the indexed files. Check the full SharePoint inventory and binder before requesting a replacement.');
+    for(const i of tracked){
+      const st=computeStatus(i);
+      if(['expired','critical','due'].includes(st.key)) note(i.category+' · '+st.label,'Tracker date '+i.expires+'. Confirm the term on the current document.',[i]);
+      else if(!i.isFile && !i.centralProof) note(i.category+' · proof needed','Open the tracker record. The actual document still needs to be linked.',[i]);
+    }
+    if(!count)return;
+    const head=el('div','','<strong style="font-size:18px">Needs attention · '+esc(site)+'</strong><p style="font-size:13px;margin:5px 0 12px">Review prompts based on the available files. Check for later responses before requesting replacements.</p>');
+    box.prepend(head);c.appendChild(box);
+  }
   function buildData() {
     const seed = (window.SENTINEL_SEED && window.SENTINEL_SEED.items) || [];
     const del = new Set(OVERLAY.deleted);
@@ -171,6 +307,7 @@
     // 45s poll saw no change so it never re-applied them. Re-applying here, at the single place
     // DATA is built, means every rebuild keeps them.
     attachUploads();
+    DATA = organizeRecords(DATA);
   }
 
   // ---------- scope helpers ----------
@@ -513,7 +650,7 @@
     g.appendChild(health);
 
     const cards = [
-      ["expired", "Expired", s.expired, "Past due — act now"],
+      ["expired", state.tab === "other" ? "Past due" : "Expired", s.expired, "Past due — act now"],
       ["critical", "Critical", s.critical, "≤ 30 days"],
       ["due", "Due soon", s.due, "≤ 90 days"],
       ["good", "Good", s.good, "Current & valid"]
@@ -617,7 +754,7 @@
       return computeStatus(i).key === k;
     }).length;
     const wrap = el("div", "quickviews");
-    const defs = [["", "All", base.length], ["expired", "Expired", cnt("expired")], ["critical", "Critical", cnt("critical")],
+    const defs = [["", "All", base.length], ["expired", state.tab === "other" ? "Past due" : "Expired", cnt("expired")], ["critical", "Critical", cnt("critical")],
       ["due", "Due soon", cnt("due")], ["missing", "Missing proof", cnt("missing")], ["watch", "★ Watching", cnt("watch")]];
     defs.forEach(([k, label, n]) => {
       const b = el("button", "qv" + (state.quickView === k ? " on" : ""), esc(label) + (k && n != null ? ' <span class="n">' + n + '</span>' : ""));
@@ -928,7 +1065,7 @@
     const docsPct = total ? Math.round(onFile / total * 100) : 0;
     const validPct = total ? Math.max(0, Math.round((total - exp - crit - due) / total * 100)) : 0;
     const urgent = exp + crit;
-    const badge = exp ? ["action needed", "b-act"] : ((crit || due) ? ["in progress", "b-prog"] : ["ready", "b-ready"]);
+    const badge = exp ? ["action needed", "b-act"] : ((crit || due) ? ["in progress", "b-prog"] : ["review dates", "b-prog"]);
     const barc = p => p < 40 ? "f-amber" : (p < 80 ? "f-pri" : "f-green");
     const icon = tab === "provider" ? providerAvatar(name, items, "c-ic")
       : isPeople ? '<div class="c-ic">' + esc(initials(name)) + '</div>'
@@ -939,7 +1076,7 @@
       '<div class="c-top">' + icon + (serial ? '<span class="c-sn">#' + serial + '</span>' : '') + '<span class="badge ' + badge[1] + '">' + badge[0] + '</span></div>' +
       '<div class="c-name">' + esc(name) + test + '</div>' +
       '<div class="prow"><div class="prow-h"><span>Documents on file</span><b>' + docsPct + '%</b></div><div class="bar"><i class="' + barc(docsPct) + '" style="width:' + docsPct + '%"></i></div></div>' +
-      '<div class="prow"><div class="prow-h"><span>Currently valid</span><b>' + validPct + '%</b></div><div class="bar"><i class="' + barc(validPct) + '" style="width:' + validPct + '%"></i></div></div>' +
+      '<div class="prow"><div class="prow-h"><span>Outside alert window</span><b>' + validPct + '%</b></div><div class="bar"><i class="' + barc(validPct) + '" style="width:' + validPct + '%"></i></div></div>' +
       '<div class="c-foot"><span class="l">' + total + ' items · ' + onFile + ' on file</span>' + (urgent ? '<span class="w">⚠ ' + urgent + ' expiring</span>' : '') + '</div>';
     t.onclick = () => navigate([name]);
     return t;
@@ -952,7 +1089,7 @@
     const onFile = items.filter(i => i.isFile || i.centralProof).length;
     const pct = n ? Math.round(onFile / n * 100) : 0;
     const barc = p => p < 40 ? "f-amber" : (p < 80 ? "f-pri" : "f-green");
-    const badge = !n ? null : (gs.expired ? ["action needed", "b-act"] : ((gs.critical || gs.due) ? ["in progress", "b-prog"] : ["ready", "b-ready"]));
+    const badge = !n ? null : (gs.expired ? ["action needed", "b-act"] : ((gs.critical || gs.due) ? ["in progress", "b-prog"] : ["review dates", "b-prog"]));
     const t = el("div", "tile tile-entity sec" + (n ? "" : " empty"));
     t.innerHTML =
       '<div class="c-top"><div class="c-ic">' + (num || "•") + '</div>' + (badge ? '<span class="badge ' + badge[1] + '">' + badge[0] + '</span>' : '') + '</div>' +
@@ -2015,7 +2152,12 @@
   }
   function renderHierarchy(c, arr, tab) {
     if (!state.drill || state._drillTab !== tab) { state.drill = []; state._drillTab = tab; }
-    const sg = subgroupsFor(tab);
+    let sg = subgroupsFor(tab);
+    if (tab === 'staff' || tab === 'other') {
+      const classify = tab === 'staff' ? staffGroup : opsGroup;
+      const labels = [...new Set(arr.map(classify))].sort();
+      sg = {order:labels.map(s=>[s]), of:{}, other:'Additional records', index:i=>labels.indexOf(classify(i))};
+    }
     const tabLabel = tab === "provider" ? "Providers" : tab === "staff" ? "Staff" : tab === "facility" ? "Facilities" : "Operations";
     const groups = {};
     arr.forEach(i => (groups[i.entity] = groups[i.entity] || []).push(i));
@@ -2044,6 +2186,9 @@
       flow.appendChild(node);
     });
     c.appendChild(flow);
+    if (!state.search && !state.status && !state.quickView && tab === 'facility' && state.drill.length === 1) reviewPanel(c,state.drill[0]);
+    if (tab === 'facility' && !state.drill.length && !state.search) c.appendChild(el('p','item-sub','Select a facility for Needs attention, tracked credentials and supporting files. Operational deadlines are under Other.'));
+    if (tab === 'other' && !state.drill.length && !state.search) c.appendChild(el('p','item-sub','Select a site for recurring meetings, inspections and permits. Past due dates require review. Meeting files are in Facilities → site → Supporting files.'));
 
     const grid = el("div", "hgrid hgrid-wide" + (state._flip ? " flip-in" : ""));
     state._flip = false;
@@ -2082,10 +2227,10 @@
         items.forEach(it => {
           // Honor phaseIdx (set by the gap-fill scanner) so supplemental files bucket under
           // their folder section instead of "Other".
-          const idx = (typeof it.phaseIdx === "number") ? it.phaseIdx : sg.of[it.category];
+          const idx = sg.index ? sg.index(it) : (typeof it.phaseIdx === "number") ? it.phaseIdx : sg.of[it.category];
           if (idx == null || idx >= sg.order.length) extra.push(it); else buckets[idx].push(it);
         });
-        sg.order.forEach(([label], idx) => grid.appendChild(sectionTile(label, buckets[idx], entity)));
+        sg.order.forEach(([label], idx) => { if (buckets[idx].length) grid.appendChild(sectionTile(label, buckets[idx], entity)); });
         if (extra.length) grid.appendChild(sectionTile(sg.other, extra, entity));
       } else {
         let docs = items;
@@ -2093,7 +2238,7 @@
           const secLabel = state.drill[1];
           docs = items.filter(it => {
             // Use phaseIdx (gap-fill supplementals) first, else fall back to category lookup.
-            const idx = (typeof it.phaseIdx === "number") ? it.phaseIdx : sg.of[it.category];
+            const idx = sg.index ? sg.index(it) : (typeof it.phaseIdx === "number") ? it.phaseIdx : sg.of[it.category];
             return (idx == null || idx >= sg.order.length ? sg.other : sg.order[idx][0]) === secLabel;
           });
         }
@@ -2108,7 +2253,7 @@
       const fbin = el("div", "tile tile-add tile-bin");
       fbin.innerHTML = '<div class="add-plus">🗑</div><div class="tile-nm">Recycle bin</div><div class="tile-meta">Restore deleted folders</div>';
       fbin.onclick = () => openFacilityRecycleBin(fent);
-      grid.insertBefore(fbin, grid.firstChild);
+      grid.appendChild(fbin);
       const fmf = el("div", "tile tile-add");
       fmf.innerHTML = '<div class="add-plus">📁</div><div class="tile-nm">Add / manage folders</div><div class="tile-meta">Create or delete folders in OneDrive</div>';
       const library = el("button", "tile tile-add");
@@ -2141,14 +2286,15 @@
           field.oninput = draw; draw();
         } catch (err) { host.textContent = "Could not load live inventory. " + err.message; }
       };
-      grid.insertBefore(library, grid.firstChild);
+      if (tab === 'facility') grid.appendChild(library);
       fmf.onclick = () => openFacilityFolders(fent);
-      grid.insertBefore(fmf, grid.firstChild);
+      grid.appendChild(fmf);
       // No "Sync documents" tile. Document syncing is automatic — the master folder is pulled
       // in and filed every 15 minutes by tools/sync-master.js, so a button asking someone to
       // trigger it by hand is a chore the system should not be handing back to the user.
     }
     c.appendChild(grid);
+    if (state.drill.length === 1 && !searching && !state.status && !state.quickView) fileFolders(c,tab,state.drill[0]);
 
     if (!window.__hescBound) {
       window.__hescBound = true;
