@@ -334,10 +334,11 @@
     if(root && items.length>dates.length){const rest=el('button','sd-line');rest.style.display='block';rest.textContent=(items.length-dates.length)+' records without an expiry date →';rest.onclick=()=>navigate([site]);box.appendChild(rest)}
     return box;
   }
-  function reviewPanel(c, site) {
+  function reviewPanel(c, site, overview=false) {
     const tracked=DATA.filter(i=>i.scope==='facility' && i.entity===site);
     const docs=tracked.concat(referenceFiles.map(r=>r.item).filter(i=>i.scope==='facility' && i.entity===site));
     if (!docs.length) return;
+    if (overview){const col=el('div','');col.style.minWidth='0';c.appendChild(col);c=col}
     if (CLOUD && !supportingIndexLoaded) c.appendChild(el('p','item-sub','Partial view · The supporting file index has not loaded yet. Check the live SharePoint folder before treating a file as missing.'));
     const box=el('section','sd-card');
     const find=re=>docs.find(i=>re.test(proofName(i)) && fileViewerUrl(i));
@@ -345,13 +346,17 @@
     function note(title,body,proofs=[]){
       const key=title.split(' · ')[0], refs=proofs.filter(Boolean),i=refs[0];
       let tag='Verify',type='',date='Verify date',caption='No confirmed expiry';
-      if(key==='COLA'){date='Oct 29, 2026';caption='Nov 14, 2026';tag='Past due';type='late';body='Verify signed plan and response receipts. See pages 3 and 5.';title='COLA response deadlines'}
-      else if(key==='Laboratory'){date='Dec 5, 2026';caption='Due';tag='Past due';type='late';body='Check for a later certificate or revised schedule.';title='Sysmex verification'}
-      else if(key==='Pharmacy'){title='Signed pharmacy attestation';body='Locate the signed copy and receipt.'}
+      if(key==='COLA'){
+        title=title.split(' · ')[1];
+        if(title.includes('accreditation')){date='Unverified';caption='Certificate';tag='Verify proof';type='due'}
+        else{date=title.includes('plan')?'Oct 29, 2026':'Nov 14, 2026';caption='Response due';tag='Verify receipt';type='late'}
+      }
+      else if(key==='Laboratory'){date='Dec 5, 2026';caption='Due';tag='Verify completion';type='late';body='Check for a later certificate or revised schedule.';title='Sysmex verification'}
+      else if(key==='Pharmacy'){title='Signed pharmacy attestation';body='Find the signed June 15, 2026 form and receipt.'}
       else if(key==='Fire inspection'){title='Fire clearance';body='Confirm closure of inspection findings.'}
-      else if(key==='Hospital transfer'){title='Hospital transfer agreement';body=refs.length?'Verify continued coverage.':'Locate the signed agreement.'}
+      else if(key==='Hospital transfer'){title='Hospital transfer agreement';body=refs.length?'Verify continued coverage.':'No signed copy identified. Check the binder.'}
       else if(i&&i.expires&&i.isFile){const st=computeStatus(i);date=fmtD(i.expires);caption='Expires';tag=st.label;type=st.key;body='Check for a renewal.';title=key}
-      else {title=key;tag='Missing proof';body='Link the source document.';if(i&&i.expires){date=fmtD(i.expires);caption='Tracker only'}}
+      else {title=key+(i&&i.number?' #'+i.number:'');tag='Missing proof';type='due';date='No file';caption='Tracker only';body=/x-ray/i.test(key)?'Link the radiation registration certificate and verify expiry.':'Link the source document.';if(i&&i.expires){date=fmtD(i.expires);caption='Tracker only'}}
       count++;
       const row=el('div','sd-line');row.style.order=type==='expired'?1:type==='critical'?2:type==='late'?3:4;
       row.innerHTML='<div class="sd-date">'+esc(date)+'<small>'+esc(caption)+'</small></div><div><strong>'+esc(title)+'</strong><small>'+esc(body)+'</small><div class="sd-ref"></div></div><span class="sd-tag '+type+'">'+esc(tag)+'</span>';
@@ -361,7 +366,11 @@
     }
     box.style.cssText='display:flex;flex-direction:column';
     const report=find(/cola_10_15_2026_survey report/i);
-    if(report) note('COLA · verify the survey response','Open the October 15 survey report. Page 3 lists the signed plan due October 29 and supporting documentation due November 14, 2026. Page 5 is the blank signature form. Ask for submission receipts and the current accreditation certificate. These are response deadlines, not an accreditation expiry.',[report]);
+    if(report){
+      if(!tracked.some(i=>/cola/i.test(i.category)&&i.isFile)) note('COLA · COLA accreditation #31070','Locate the current certificate. The Oct 15 survey does not establish expiry.',[report]);
+      note('COLA · COLA signed improvement plan','Check submission receipt. Page 5 contains a blank form.',[report]);
+      note('COLA · COLA supporting documentation','Confirm delivery of corrective evidence. See page 3.',[report]);
+    }
     const att=find(/pharm in charge.attestation.06.15.2026/i);
     if(att) note('Pharmacy · request signed attestation','Check the June 15, 2026 copy against the signed submission and receipt. The form date is not an expiration date.',[att]);
     const qa=find(/Quality Assurance Report.11.30.2026.CHER/i);
@@ -375,6 +384,12 @@
       const st=computeStatus(i);
       if(['expired','critical','due'].includes(st.key)) note(i.category+' · '+st.label,'Tracker date '+i.expires+'. Confirm the term on the current document.',[i]);
       else if(!i.isFile && !i.centralProof) note(i.category+' · proof needed','Open the tracker record. The actual document still needs to be linked.',[i]);
+    }
+    if(overview){
+      const head=el('div','sd-head',esc(site)),go=el('button','flow-node','View facility →');
+      go.onclick=()=>navigate([site]);head.appendChild(go);box.prepend(head);
+      head.after(el('div','sd-head','Needs attention <span class="sd-tag due">'+(CLOUD&&!supportingIndexLoaded?'Partial list':count+' to check')+'</span>'));
+      box.style.marginBottom='14px';c.appendChild(box);c.appendChild(expiryList(site,tracked,false));return;
     }
     const pair=el('div','sd-grid');pair.appendChild(expiryList(site,tracked,false));
     box.prepend(el('div','sd-head','Needs attention <span class="sd-tag">'+count+' to check</span>'));if(count)pair.appendChild(box);c.appendChild(pair);
@@ -2310,7 +2325,7 @@
     });
     c.appendChild(flow);
     if (!state.search && !state.status && !state.quickView && tab === 'facility' && state.drill.length === 1) reviewPanel(c,state.drill[0]);
-    if (tab === 'facility' && !state.drill.length && !state.search) c.appendChild(el('p','item-sub','Select a date to view its record. Open a facility for follow-ups and supporting files.'));
+    if (tab === 'facility' && !state.drill.length && !state.search) c.appendChild(el('p','item-sub','Expiration counts alone cannot confirm state readiness. Select All for follow-ups from the Dec 23, 2026 review. Check for newer evidence before requesting replacements.'));
     if (tab === 'other' && !state.drill.length && !state.search) c.appendChild(el('p','item-sub','Select a site for recurring meetings, inspections and permits. Past due dates require review. Meeting files are in Facilities → site → Supporting files.'));
 
     const grid = el("div", "hgrid hgrid-wide" + (state._flip ? " flip-in" : ""));
@@ -2341,7 +2356,7 @@
       }
       if(tab==='facility'){
         grid.className='sd-grid';
-        sortedEntityNames(groups).forEach(name=>{if(groups[name].length)grid.appendChild(expiryList(name,groups[name],true))});
+        sortedEntityNames(groups).forEach(name=>{if(!groups[name].length)return;if(!state.status&&!state.search&&!state.quickView)reviewPanel(grid,name,true);else grid.appendChild(expiryList(name,groups[name],true))});
       }else sortedEntityNames(groups).forEach((name, i) => grid.appendChild(entityTile(name, groups[name], tab, i + 1)));
       if (!grid.children.length) grid.innerHTML = '<div class="hempty">No matching items.</div>';
     } else {
