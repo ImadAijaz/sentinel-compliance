@@ -161,6 +161,9 @@
   // ---------- data assembly ----------
   // The scanner provides evidence. Only tracked obligations belong in renewal totals.
   let referenceFiles = [];
+  const staffDisplay = new Map();
+  function staffSpelling(i){return String(i.entity||'').replace(/,?\s+DON\s*$/i,' DON').replace(/\s+/g,' ').trim()}
+  function staffAlias(i){return JSON.stringify([i.staffFacility||i.facility||'',staffSpelling(i).toLowerCase()])}
   let supportingIndexLoaded = false;
   function proofName(i) {
     const raw = String(i.fileLink || '').split('?')[0].split('/').pop();
@@ -192,10 +195,12 @@
   }
   function organizeRecords(rows) {
     const active = [], seen = new Map(), refs = new Map();
-    const owner = i => JSON.stringify([i.scope,i.entityKey,i.entity,i.staffFacility,i.facility,i.active!==false]);
+    staffDisplay.clear();
+    for(const i of rows)if(i.scope==='staff' && (!i.supplemental || !staffDisplay.has(staffAlias(i)))) staffDisplay.set(staffAlias(i),staffSpelling(i));
+    const owner = i => JSON.stringify([i.scope,i.entityKey,cardName(i),i.staffFacility,i.facility,i.active!==false]);
     const baseOwners = new Set(rows.filter(i=>!i.supplemental && !/^Supplemental document/i.test(i.notes||'')).map(owner));
     for (const i of rows) {
-      const site = [i.scope,i.entityKey,i.entity,i.staffFacility,i.facility,i.active].join('|');
+      const site = [i.scope,i.entityKey,cardName(i),i.staffFacility,i.facility,i.active].join('|');
       const name = proofName(i), cat = i.category || '';
       const supplemental = i.supplemental || /^(Supplemental document|Dated record |Record document |Superseded copy)/i.test(i.notes || '');
       const person = i.scope==='staff' || i.scope==='provider';
@@ -326,6 +331,7 @@
       line.onclick=()=>openDrawer(i,false);box.appendChild(line);
     }
     if(!dates.length)box.appendChild(el('p','item-sub','No matching expiration dates.'));
+    if(root && items.length>dates.length){const rest=el('button','sd-line');rest.style.display='block';rest.textContent=(items.length-dates.length)+' records without an expiry date →';rest.onclick=()=>navigate([site]);box.appendChild(rest)}
     return box;
   }
   function reviewPanel(c, site) {
@@ -350,7 +356,7 @@
       const row=el('div','sd-line');row.style.order=type==='expired'?1:type==='critical'?2:type==='late'?3:4;
       row.innerHTML='<div class="sd-date">'+esc(date)+'<small>'+esc(caption)+'</small></div><div><strong>'+esc(title)+'</strong><small>'+esc(body)+'</small><div class="sd-ref"></div></div><span class="sd-tag '+type+'">'+esc(tag)+'</span>';
       const tools=row.querySelector('.sd-ref');
-      refs.forEach((f,n)=>{const url=fileViewerUrl(f);if(url&&f.isFile){const a=el('a','',(/re.inspection/i.test(proofName(f))?'Reinspection':key==='COLA'?'Survey report':key==='Laboratory'?(n?'Service record':'QA report'):key==='Fire inspection'?'Inspection':'Open file')+' ↗');a.href=url;a.title=proofName(f);a.target='_blank';a.rel='noopener noreferrer';tools.appendChild(a)}else{const btn=el('button','','Open record →');btn.onclick=()=>openDrawer(f,false);tools.appendChild(btn)}});
+      refs.forEach((f,n)=>{const url=fileViewerUrl(f);if(url&&f.isFile){const a=el('a','',(/\bre[-_ ]?inspection/i.test(proofName(f).replace(/_/g," "))?'Reinspection':key==='COLA'?'Survey report':key==='Laboratory'?(n?'Service record':'QA report'):key==='Fire inspection'?'Inspection':'Open file')+' ↗');a.href=url;a.title=proofName(f);a.target='_blank';a.rel='noopener noreferrer';tools.appendChild(a)}else{const btn=el('button','','Open record →');btn.onclick=()=>openDrawer(f,false);tools.appendChild(btn)}});
       box.appendChild(row);
     }
     box.style.cssText='display:flex;flex-direction:column';
@@ -410,7 +416,7 @@
   // Display aliases only. Keep original staff identities, evidence, and source rows intact.
   function cardName(i) {
     if(i.scope!=='staff') return i.entity;
-    return String(i.entity||'').replace(/,?\s+DON\s*$/i,' DON').replace(/\s+/g,' ').trim();
+    return staffDisplay.get(staffAlias(i)) || staffSpelling(i);
   }
   function categoryMenu(i) {
     if (i.scope==='staff' || i.scope==='provider') {
@@ -2304,7 +2310,7 @@
     });
     c.appendChild(flow);
     if (!state.search && !state.status && !state.quickView && tab === 'facility' && state.drill.length === 1) reviewPanel(c,state.drill[0]);
-    if (tab === 'facility' && !state.drill.length && !state.search) c.appendChild(el('p','item-sub','Select a facility for Needs attention, tracked credentials and supporting files. Operational deadlines are under Other.'));
+    if (tab === 'facility' && !state.drill.length && !state.search) c.appendChild(el('p','item-sub','Select a date to view its record. Open a facility for follow-ups and supporting files.'));
     if (tab === 'other' && !state.drill.length && !state.search) c.appendChild(el('p','item-sub','Select a site for recurring meetings, inspections and permits. Past due dates require review. Meeting files are in Facilities → site → Supporting files.'));
 
     const grid = el("div", "hgrid hgrid-wide" + (state._flip ? " flip-in" : ""));
