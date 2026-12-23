@@ -102,6 +102,7 @@
 
   function computeStatus(it) {
     const exp = parseD(it.expires);
+    if (exp && it.supplemental && !it._edited && it.scope!=='facility' && it.scope!=='other' && !it.recurring && !it.cadenceMonths && !it.recurringFromDocument && !/\b(exp|expires|expiry|expiration|valid through)\b/i.test(proofName(it).replace(/[_-]/g,' '))) return {key:'pending',label:'Verify date',days:null};
     if (!exp) {
       if (it.permanent) return { key: "permanent", label: "Permanent", days: null };
       if (it.pending) return { key: "pending", label: "Action needed", days: null };
@@ -137,7 +138,15 @@
     DATA.forEach(it => {
       const v = ATTACHMENTS[it.id]; if (!v) return;
       const url = (typeof v === "string") ? v : v.url; if (!url) return;
-      Object.assign(it, window.SentinelEvidence.apply(it, v, !!OVERLAY.edits[it.id]));
+      let candidate=v;
+      if (typeof v==='object' && v.date && !v.recurring) {
+        const clean=String(v.name||url.split('/').pop()).replace(/[_-]/g,' ');
+        const event=/\b(signed|issued|verified|inspection|attestation|survey|minutes|meeting|agenda|service|completed|received|effective|email)\b/i.test(clean);
+        const explicit=/\b(exp|expires|expiration|expiry|valid through)\b/i.test(clean);
+        const valid=/^\d{4}-\d{2}-\d{2}$/.test(v.date) && !isNaN(Date.parse(v.date)) && new Date(v.date).toISOString().slice(0,10)===v.date;
+        if (!valid || (event && !explicit) || (it.expires && !explicit)) candidate={...v,date:null};
+      }
+      Object.assign(it, window.SentinelEvidence.apply(it, candidate, !!OVERLAY.edits[it.id]));
       if (typeof v === "object" && v.recordDate) {
         if (v.recurring) {
           const effectiveDue = (v.date && (!it.expires || v.date > it.expires)) ? v.date : it.expires;
@@ -182,7 +191,7 @@
     return 'Other supporting files';
   }
   function organizeRecords(rows) {
-    const active = [], seen = new Set(), refs = new Map();
+    const active = [], seen = new Map(), refs = new Map();
     const owner = i => JSON.stringify([i.scope,i.entityKey,i.entity,i.staffFacility,i.facility,i.active!==false]);
     const baseOwners = new Set(rows.filter(i=>!i.supplemental && !/^Supplemental document/i.test(i.notes||'')).map(owner));
     for (const i of rows) {
@@ -201,9 +210,14 @@
         refs.get(key).files.set(i.fileLink || i.id,i);
         continue;
       }
-      const id = JSON.stringify([site,cat,i.number,i.authority,i.expires,i.issued,i.fileLink,i.notes,i.pending,i.permanent,i.recurring,i.cadenceMonths]);
-      if (i.fileLink && i.isFile && seen.has(id) && !i._edited) continue;
-      seen.add(id); active.push(i);
+      const urlKey=String(i.fileLink||'').replace(/[?&]web=1$/i,'').trim();
+      const id = JSON.stringify([site,i.role,cat.trim().toLowerCase(),i.number,i.authority,i.expires,i.issued,urlKey,i.pending,i.permanent,i.recurring,i.cadenceMonths]);
+      if (urlKey && i.isFile && seen.has(id)) {
+        const prev=seen.get(id);
+        if(i.notes && prev.notes!==i.notes)prev.notes=[prev.notes,i.notes].filter(Boolean).join('\n');
+        continue;
+      }
+      seen.set(id,i); active.push(i);
     }
     for(const i of active) {
       if(i.scope!=='facility') continue;
@@ -291,7 +305,7 @@
   function dateStyles(){
     if(document.getElementById('dateViewCss'))return;
     const css=document.createElement('style');css.id='dateViewCss';css.textContent=`
-    .sd-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:16px;align-items:start;margin:14px 0}
+    .sd-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,425px),1fr));gap:16px;align-items:start;margin:14px 0}
     .sd-card{min-width:0;border:1px solid var(--hair);border-radius:15px;overflow:hidden;background:var(--surface-solid);color:inherit}
     .sd-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 18px;font-size:17px;font-weight:700;flex-wrap:wrap}
     .sd-line{width:100%;display:grid;grid-template-columns:116px minmax(0,1fr) auto;align-items:center;gap:12px;text-align:left;border:none;border-top:1px solid var(--hair);padding:11px 16px;background:transparent;color:inherit;font:inherit;font-size:14px;line-height:1.35;overflow-wrap:anywhere}
@@ -2050,7 +2064,7 @@
         if (j && j.items) {
           window.SENTINEL_SEED = j; buildData(); render();
           var dd = d.delta || {};
-          toast("✓ Synced from Excel — " + (dd.newProviders || 0) + " new provider(s), " + (dd.dates || 0) + " dates read.");
+          toast('Excel · '+(dd.dates||0)+' dates read · '+(typeof dd.staff==='number'?dd.staff+' staff records':(dd.staff||'Staff refresh unconfirmed')));
         }
       });
     }).catch(e => toast("Sync failed: " + (e.message || e)));
