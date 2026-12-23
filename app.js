@@ -192,7 +192,7 @@
       const support = (supplemental && !i._edited && !i.recurring && !i.cadenceMonths && !i.recurringFromDocument &&
         (i.scope==='facility' || (person && baseOwners.has(owner(i)) && !i.expires) ||
           (!i.expires && !person && /^(Correspondence|Monthly data|QAPI meetings|Staff meetings|Governing board)$/.test(referenceGroup(i))))) ||
-        (i.scope==='facility' && /state.survey/i.test(name) && !i.expires && /^historical state survey/i.test(i.notes || ''));
+        (i.scope==='facility' && /state.survey/i.test(name) && !i.expires && /historical state survey/i.test(i.notes || ''));
       if(i.scope==='facility' && i.isFile && !i.fileLink) i.isFile=false;
       if (support) {
         const key = site + '|' + (i.fileLink ? name.toLowerCase() : i.id);
@@ -353,11 +353,21 @@
   function unlockedItems() { return DATA.filter(i => UNLOCKED.has(i.scope) && i.active !== false); }
   const LOCK_MSG = '<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg><h3>Locked</h3><p>Enter a tab’s access code first — this only shows data from tabs you’ve unlocked.</p></div>';
 
+  function categoryMenu(i) {
+    if (i.scope==='staff' || i.scope==='provider') {
+      if (i.supplemental && !i._edited) return 'Scanned dates to verify';
+      if (i.scope==='staff') return staffGroup(i);
+      const k=PHASE_OF[i.category] == null ? i.phaseIdx : PHASE_OF[i.category];
+      return SOP_PHASES[k] ? SOP_PHASES[k][0] : 'Other credentials';
+    }
+    if (i.scope==='other') return opsGroup(i);
+    return i.category;
+  }
   function applyFilters(arr) {
     const q = state.search.toLowerCase();
     return arr.filter(it => {
       if (state.facility !== "all" && it.scope !== "provider") { var fv = it.scope === "staff" ? (it.facility || "") : it.entity; if (fv !== state.facility) return false; }
-      if (state.category && it.category !== state.category) return false;
+      if (state.category && categoryMenu(it) !== state.category) return false;
       if (state.status && computeStatus(it).key !== state.status) return false;
       const qv = state.quickView;
       if (qv === "missing" && it.isFile) return false;
@@ -678,7 +688,7 @@
     health.title = "Show all items (clear status filters)";
     health.innerHTML = '<div class="h-meta"><div class="k-label">Show all items</div>' +
       '<div class="h-title">' + (state.tab === "provider" ? "Provider" : state.tab === "staff" ? "Staff" : state.tab === "facility" ? "Facility" : "Operational") + ' readiness</div>' +
-      '<div class="h-desc">' + s.total + ' tracked items · <b>' + s.expired + '</b> expired · <b>' + s.critical + '</b> critical</div></div>';
+      '<div class="h-desc">' + s.total + ' tracked items · <b>' + s.expired + (state.tab==='other'?'</b> past due · <b>':'</b> expired · <b>') + s.critical + '</b> critical</div></div>';
     health.onclick = () => { state.status = ""; state.quickView = ""; render(); };
     g.appendChild(health);
 
@@ -751,7 +761,7 @@
 
   function renderToolbar() {
     const tb = $("#toolbar"); tb.innerHTML = "";
-    const cats = [...new Set(tabItems(state.tab).map(i => i.category))].sort();
+    const cats = [...new Set(tabItems(state.tab).map(categoryMenu))].sort();
     const sorts = [["status", "Status (worst first)"], ["expiry", "Expiry (soonest)"], ["name", "Name (A–Z)"]];
     tb.innerHTML =
       '<div class="search big"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>' +
@@ -823,6 +833,15 @@
     if (!UNLOCKED.has(state.tab)) { c.innerHTML = lockedView(); $("#unlockBtn").onclick = () => promptTabCode(state.tab, render); return; }
     c.innerHTML = "";
     c.appendChild(renderQuickViews());
+    if (state.tab==='provider' || state.tab==='staff') {
+      const scanned=tabItems(state.tab).filter(i=>i.supplemental && !i._edited && i.expires);
+      if(scanned.length) {
+        const note=el('div','item-sub');note.style.cssText='margin:10px 0;line-height:1.5';
+        const button=el('button','flow-node','Review scanned dates · '+scanned.length);
+        button.onclick=()=>{state.status='';state.quickView='';state.search='';state.category='Scanned dates to verify';state.drill=[];render()};
+        note.appendChild(button);note.appendChild(document.createTextNode(' Date alerts include scanned files. Check the original before requesting renewal.'));c.appendChild(note);
+      }
+    }
     if (state.selectMode) c.appendChild(renderBulkBar());
     const arr = sortItems(applyFilters(tabItems(state.tab)));
     const body = el("div");
@@ -1096,7 +1115,7 @@
     const onFile = items.filter(i => i.isFile || i.centralProof).length;
     const exp = gs.expired || 0, crit = gs.critical || 0, due = gs.due || 0;
     const docsPct = total ? Math.round(onFile / total * 100) : 0;
-    const validPct = total ? Math.max(0, Math.round((total - exp - crit - due) / total * 100)) : 0;
+    const validPct = total ? Math.round((gs.good+gs.permanent) / total * 100) : 0;
     const urgent = exp + crit;
     const badge = exp ? ["action needed", "b-act"] : ((crit || due) ? ["in progress", "b-prog"] : ["review dates", "b-prog"]);
     const barc = p => p < 40 ? "f-amber" : (p < 80 ? "f-pri" : "f-green");
@@ -1109,7 +1128,7 @@
       '<div class="c-top">' + icon + (serial ? '<span class="c-sn">#' + serial + '</span>' : '') + '<span class="badge ' + badge[1] + '">' + badge[0] + '</span></div>' +
       '<div class="c-name">' + esc(name) + test + '</div>' +
       '<div class="prow"><div class="prow-h"><span>Documents on file</span><b>' + docsPct + '%</b></div><div class="bar"><i class="' + barc(docsPct) + '" style="width:' + docsPct + '%"></i></div></div>' +
-      '<div class="prow"><div class="prow-h"><span>Outside alert window</span><b>' + validPct + '%</b></div><div class="bar"><i class="' + barc(validPct) + '" style="width:' + validPct + '%"></i></div></div>' +
+      '<div class="prow"><div class="prow-h"><span>Good or permanent</span><b>' + validPct + '%</b></div><div class="bar"><i class="' + barc(validPct) + '" style="width:' + validPct + '%"></i></div></div>' +
       '<div class="c-foot"><span class="l">' + total + ' items · ' + onFile + ' on file</span>' + (urgent ? '<span class="w">⚠ ' + urgent + ' expiring</span>' : '') + '</div>';
     t.onclick = () => navigate([name]);
     return t;
@@ -2324,12 +2343,13 @@
             const folders=new Map();
             for(const group of hits){
               const name=group[0].path.split('/').pop();
-              const year=(name.match(/20[12]\d/)||['Undated'])[0];
-              const label=meetingsOnly ? year+' · '+(/agenda/i.test(name)?'Agendas':/minutes/i.test(name)?'Minutes':/data|numbers/i.test(name)?'Data':'Reports and attachments') : group[0].path.split('/')[0];
+              const short=name.match(/(?:^|\D)\d{1,2}[_.-]\d{1,2}[_.-](2\d)(?:\D|$)/);
+              const year=(name.match(/20[12]\d/)||[short?'20'+short[1]:'Undated'])[0];
+              const label=meetingsOnly ? /template/i.test(name)?'Templates':year+' · '+(/agenda/i.test(name)?'Agendas':/minutes/i.test(name)?'Minutes':/data|numbers/i.test(name)?'Data':'Reports and attachments') : group[0].path.split('/')[0];
               if(!folders.has(label))folders.set(label,[]);folders.get(label).push(group);
             }
             list.replaceChildren();
-            for(const [label,groups] of [...folders].sort((a,b)=>meetingsOnly?b[0].localeCompare(a[0]):a[0].localeCompare(b[0]))){
+            for(const [label,groups] of [...folders].sort((a,b)=>meetingsOnly?Number(/^20/.test(b[0]))-Number(/^20/.test(a[0]))||b[0].localeCompare(a[0]):a[0].localeCompare(b[0]))){
               const d=el('details'); d.style.padding='10px 0';d.open=!!q;
               d.innerHTML='<summary style="cursor:pointer;font-weight:650">'+esc(label)+' · '+groups.length+'</summary>';
               for(const group of groups){
