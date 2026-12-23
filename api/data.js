@@ -572,13 +572,22 @@ module.exports = async (req, res) => {
       const provRootPath = "Sama Farooqui/Sentinel/Provider";
       const pr = await fetch(G.docsRoot() + "/root:/" + G.encPath(provRootPath) + ":/children?$select=name&$top=1", { headers: { Authorization: "Bearer " + token } });
       step("Documents drive reachable (SharePoint)", pr.ok, pr.ok ? provRootPath + " is readable" : "HTTP " + pr.status + " — check MS_DOCS_DRIVE_ID / permissions");
-      let staffOk = 0;
-      for (const sf of ["CHER RN and FD Roster and Credentialing log.xlsx", "Frisco ER RN and FD Roster and Credentialing.xlsx"]) {
-        const p = "WCGTX Phyicians_04.08.2020/..WCGTX Master Rosters/" + sf;
-        const r = await fetch(G.driveRoot() + "/root:/" + G.encPath(p), { headers: { Authorization: "Bearer " + token } }).catch(() => ({ ok: false, status: 0 }));
-        if (r && r.ok) staffOk++;
+      try {
+        const staffRows = await xl.buildStaffItems(token);
+        const counts = ['Castle Hills ER','Frisco ER'].flatMap(site=>['RN','Front Desk'].map(role=>({site,role,n:new Set(staffRows.filter(i=>i.facility===site && i.role===role && i.active).map(i=>i.entityKey)).size})));
+        const complete=counts.every(c=>c.n>0);
+        step('Staff workbooks reachable',complete,counts.map(c=>c.site+' '+c.role+' '+c.n).join(' · '));
+        if(!complete) throw Error('Incomplete staff coverage');
+      } catch (err) {
+        const folders = new Set([G.driveRoot()+'/root:/'+G.encPath('WCGTX Phyicians_04.08.2020/..WCGTX Master Rosters'), G.GRAPH+'/drives/'+(process.env.MS_ROSTER_DRIVE_ID||G.DRIVE_ID)+'/root:/'+G.encPath(xl.ROSTER_PATH.split('/').slice(0,-1).join('/'))]);
+        const candidates=[];
+        for(const folder of folders){
+          const listing=await fetch(folder+':/children?$select=name&$top=200',{headers:{Authorization:'Bearer '+token}});
+          if(listing.ok) candidates.push(...(await listing.json()).value.map(i=>i.name).filter(n=>/rn|front desk|credential|roster|staff/i.test(n)));
+          else candidates.push('HTTP '+listing.status);
+        }
+        step('Staff source check',false,String(err.message).slice(0,140)+' · '+candidates.join(' | '));
       }
-      step("Staff workbooks reachable", staffOk === 2, staffOk + " of 2 RN/FD workbooks found");
 
       // --- Every provider in the live roster should be visible on the dashboard ---------------
       // This is the "I can't see Dr X" check, done for the whole roster at once.
