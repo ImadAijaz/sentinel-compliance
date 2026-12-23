@@ -240,7 +240,7 @@
     return 'Equipment and services';
   }
   function fileFolders(c, tab, entity) {
-    const refs = referenceFiles.filter(r => r.item.scope === tab && r.item.entity === entity && (state.showInactive || r.item.active !== false));
+    const refs = referenceFiles.filter(r => r.item.scope === tab && cardName(r.item) === entity && (tab!=='staff' || state.facility==='all' || r.item.facility===state.facility) && (state.showInactive || r.item.active !== false));
     if (!refs.length) return;
     const box = el('section','glass'); box.style.cssText = 'padding:16px;margin:12px 0;border-radius:16px';
     box.innerHTML = '<strong>Supporting files</strong><small style="display:block;margin:4px 0 10px">Separate from renewal counts. Matching filenames are grouped with their source links.</small><input type="search" aria-label="Find a supporting file" placeholder="Search supporting files" style="padding:8px 12px;width:100%;max-width:390px;border-radius:9px;border:1px solid var(--hair);background:transparent;color:inherit">';
@@ -355,6 +355,11 @@
   function unlockedItems() { return DATA.filter(i => UNLOCKED.has(i.scope) && i.active !== false); }
   const LOCK_MSG = '<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg><h3>Locked</h3><p>Enter a tab’s access code first — this only shows data from tabs you’ve unlocked.</p></div>';
 
+  // Display aliases only. Keep original staff identities, evidence, and source rows intact.
+  function cardName(i) {
+    if(i.scope!=='staff') return i.entity;
+    return String(i.entity||'').replace(/,?\s+DON\s*$/i,' DON').replace(/\s+/g,' ').trim();
+  }
   function categoryMenu(i) {
     if (i.scope==='staff' || i.scope==='provider') {
       if (i.supplemental && !i._edited) return 'Scanned dates to verify';
@@ -771,7 +776,7 @@
       '<button id="qClear" class="q-clear" title="Clear search"' + (state.search ? '' : ' style="display:none"') + '>×</button></div>' +
       '<select class="ctrl" id="sortF" title="Sort by">' + sorts.map(([v, lab]) => '<option value="' + v + '"' + ((state.sort || "name") === v ? " selected" : "") + '>Sort: ' + lab + '</option>').join("") + '</select>' +
       '<select class="ctrl" id="catF"><option value="">All categories</option>' + cats.map(c => '<option' + (state.category === c ? " selected" : "") + '>' + esc(c) + '</option>').join("") + '</select>' +
-      (state.tab !== "provider" ? (function () { var its = tabItems(state.tab); var fc = function (fac) { var s = {}; its.forEach(function (i) { var f = i.scope === "staff" ? i.facility : i.entity; if (fac === "all" || f === fac) s[i.entityKey] = 1; }); return Object.keys(s).length; }; var facilities = Array.from(new Set([].concat((window.SENTINEL_SEED && window.SENTINEL_SEED.facilities) || [], ["Urgent Care Ennis", "Urgent Care Plano"], its.map(function(i){return i.scope === "staff" ? i.facility : i.entity;}).filter(Boolean)))); var options = [["all", "All"]].concat(facilities.map(function(f){return [f, f.replace(/^(Urgent Care )/, "UC ").replace(/ ER$/, "")];})); return '<div class="chips" id="facChips">' + options.map(function (o) { return '<button class="chip' + (state.facility === o[0] ? " on" : "") + '" data-f="' + esc(o[0]) + '">' + esc(o[1]) + ' <span class="c">' + fc(o[0]) + '</span></button>'; }).join("") + '</div>'; })() : '') +
+      (state.tab !== "provider" ? (function () { var its = tabItems(state.tab); var fc = function (fac) { var s = {}; its.forEach(function (i) { var f = i.scope === "staff" ? i.facility : i.entity; if (fac === "all" || f === fac) s[i.scope==='staff' ? cardName(i) : i.entityKey] = 1; }); return Object.keys(s).length; }; var facilities = Array.from(new Set([].concat((window.SENTINEL_SEED && window.SENTINEL_SEED.facilities) || [], ["Urgent Care Ennis", "Urgent Care Plano"], its.map(function(i){return i.scope === "staff" ? i.facility : i.entity;}).filter(Boolean)))); var options = [["all", "All"]].concat(facilities.map(function(f){return [f, f.replace(/^(Urgent Care )/, "UC ").replace(/ ER$/, "")];})); return '<div class="chips" id="facChips">' + options.map(function (o) { return '<button class="chip' + (state.facility === o[0] ? " on" : "") + '" data-f="' + esc(o[0]) + '">' + esc(o[1]) + ' <span class="c">' + fc(o[0]) + '</span></button>'; }).join("") + '</div>'; })() : '') +
       (state.tab === "provider" || state.tab === "staff" ? '<label class="toggle-pill"><input type="checkbox" id="inact"' + (state.showInactive ? " checked" : "") + '> Show inactive</label>' : '') +
       '<div class="spacer" style="flex:1"></div>' +
       '<div class="seg" id="viewSeg">' +
@@ -1199,7 +1204,7 @@
     bind("portal", () => openProviderPortal(it0.entityKey, name));
     bind("import", () => openImportDocs(it0.entityKey, name));
     bind("pemail", () => openEmailTemplate(it0));
-    bind("binder", () => printBinder(name));
+    bind("binder", () => printBinder(name,tab));
     bind("email", () => emailGroupToSelf(name, items));
     bind("inact", () => removeProviderFromRoster(name, it0.entityKey));    // moves to Inactive sheet
     bind("delprov", () => deleteProviderHard(name, it0.entityKey));         // hard delete + trash
@@ -2223,7 +2228,7 @@
     }
     const tabLabel = tab === "provider" ? "Providers" : tab === "staff" ? "Staff" : tab === "facility" ? "Facilities" : "Operations";
     const groups = {};
-    arr.forEach(i => (groups[i.entity] = groups[i.entity] || []).push(i));
+    arr.forEach(i => (groups[cardName(i)] = groups[cardName(i)] || []).push(i));
 
     // A known site must remain visible even before its first facility document arrives.
     // Do not pretend an empty checklist is survey-ready, or inject it into filtered results.
@@ -2260,7 +2265,7 @@
     if (searching) {
       // Search flattens to matching DOCUMENTS within the current scope (whole tab, or the
       // drilled-in entity) so you can find a file without knowing its folder.
-      const scoped = state.drill.length ? arr.filter(i => i.entity === state.drill[0]) : arr;
+      const scoped = state.drill.length ? arr.filter(i => cardName(i) === state.drill[0]) : arr;
       if (state.drill.length) c.appendChild(entityHeader(state.drill[0], groups[state.drill[0]] || [], tab));
       const sh = el("div", "srch-head");
       sh.innerHTML = '<b>' + scoped.length + '</b> result' + (scoped.length === 1 ? "" : "s") + ' for “' + esc(state.search) + '” in ' + esc(state.drill.length ? state.drill[0] : tabLabel);
@@ -2950,8 +2955,8 @@
   }
 
   // ================= PER-PROVIDER / FACILITY BINDER =================
-  function printBinder(entity) {
-    const items = sortItems(DATA.filter(i => i.entity === entity));
+  function printBinder(entity,scope) {
+    const items = sortItems(DATA.filter(i => (cardName(i) === entity || i.entity===entity) && (!scope || i.scope===scope) && (scope!=='staff'||state.facility==='all'||i.facility===state.facility)));
     const rows = items.map(it => { const st = computeStatus(it); return '<tr><td>' + esc(it.category) + '</td><td>' + esc(it.authority || "") + '</td><td>' + esc(it.number || "") + '</td><td>' + (it.expires ? fmtD(it.expires) : (it.permanent ? "Permanent" : "—")) + '</td><td>' + st.label + (st.days != null ? " (" + countdownText(st) + ")" : "") + '</td><td>' + (it.isFile ? "✓ on file" : "—") + '</td></tr>'; }).join("");
     const pa = $("#printArea");
     pa.innerHTML = '<div class="binder"><h1>' + esc(entity) + '</h1><div class="bsub">Compliance credential file · Sentinel / WCGTX · printed ' + new Date().toLocaleDateString() + '</div>' +
