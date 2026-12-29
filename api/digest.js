@@ -230,7 +230,7 @@ async function telegram(req,action,query){
     }
   }
   const auth=await graph.accessToken();
-  if(!query&&!['setup','daily','test'].includes(action))return fail('Unknown action');
+  if(!query&&!['setup','daily','test','preview-change'].includes(action))return fail('Unknown action');
   const day=tgDay();
   let stage='SharePoint';
   try{
@@ -250,7 +250,13 @@ async function telegram(req,action,query){
     stage='Schedule';return await tgSchedule({records,rows,day,action,read,store,send});
   }
   stage='Telegram send';
-  await send(tgMessage(rows,day,true));
+  if(action==='preview-change'){
+    const row={scope:'facility',entity:'Castle Hills ER',category:'Sample permit',key:'urgent',days:44};
+    const [sample]=tgChanges([{before:'critical',row}],day);
+    await send('<b>TEST · Simulated change</b>\n<i>Example only · No action needed</i>\n\n'+sample);
+  }else{
+    await send('<b>TEST · Live counts</b>\n'+tgMessage(rows,day,false));
+  }
   return {ok:true,sent:true};
   }catch(err){
     const line=String(err.stack||'').match(/(?:app|digest|graph|delta|evidence)\.js:\d+:\d+/)?.[0]||'';
@@ -272,7 +278,7 @@ module.exports = async (req, res) => {
       }catch(_){console.warn('Sentinel query failed')}
       return res.status(200).end();
     }
-    if(req.headers['x-sentinel-action']!=='telegram'||!['setup','test'].includes(action)||!getSession(req)?.admin)return res.status(403).json({ok:false,message:'Admin only'});
+    if(req.headers['x-sentinel-action']!=='telegram'||!['setup','test','preview-change'].includes(action)||!getSession(req)?.admin)return res.status(403).json({ok:false,message:'Admin only'});
     try{return res.status(200).json(await telegram(req,action))}catch(_){return res.status(503).json({ok:false,message:'Telegram is unavailable. Check the bot token and data connection.'})}
   }
   if (req.method === "OPTIONS") { res.status(204).end(); return; }
