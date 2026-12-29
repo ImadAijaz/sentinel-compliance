@@ -3222,15 +3222,14 @@ function photoLike(i) {
   // ================= NOTIFICATION BELL =================
   function bellCount() { let n = 0; unlockedItems().forEach(i => { const k = computeStatus(i).key; if (k === "expired" || k === "urgent" || k === "critical") n++; }); return n; }
   function updateBell() { const b = $("#bellCount"); if (!b) return; const n = bellCount(); b.textContent = n; b.style.display = n ? "inline-flex" : "none"; }
-  async function telegramSetup(confirmLink=false){
+  async function telegramSetup(){
     openModal('Telegram alerts','<p>Checking connection…</p>');
     try{
-      const r=await fetch('/api/digest?telegram='+(confirmLink?'confirm':'setup'),{method:'POST',headers:{'X-Sentinel-Action':'telegram'}});
+      const r=await fetch('/api/digest?telegram=setup',{method:'POST',headers:{'X-Sentinel-Action':'telegram'}});
       const a=await r.json();if(!r.ok||!a.ok)throw Error(a.message||'Connection unavailable.');
-      if(a.connected){openModal('Telegram alerts','<p>Private chat connected. Daily alerts run at 13:00 UTC.</p><button id="tgTest" class="flow-node">Send test summary</button>');
-        $('#tgTest').onclick=async function(){this.disabled=true;try{const result=await fetch('/api/digest?telegram=test',{method:'POST',headers:{'X-Sentinel-Action':'telegram'}});this.textContent=(await result.json()).ok?'Sent':'Delivery failed'}catch(_){this.textContent='Delivery failed'}};return;}
-      openModal('Connect Telegram','<p>Open your private bot and press Start. Return here within 10 minutes.</p><a class="flow-node" target="_blank" rel="noopener noreferrer" href="'+esc(a.url)+'">Open Telegram ↗</a> <button class="flow-node" id="tgConfirm">Confirm private chat</button>');
-      $('#tgConfirm').onclick=()=>telegramSetup(true);
+      if(a.connected){openModal('Telegram alerts','<p><strong>Sentinel | Compliance Alerts</strong><br>Private group · Daily alerts '+(a.daily?'on':'off')+'</p><button id="tgTest" class="flow-node">Send one test</button>');
+        $('#tgTest').onclick=async function(){this.disabled=true;try{const result=await fetch('/api/digest?telegram=test',{method:'POST',headers:{'X-Sentinel-Action':'telegram'}});const info=await result.json();this.textContent=info.ok?'Test sent':info.message||'Check Telegram before retrying'}catch(_){this.textContent='Delivery failed'}};return;}
+      throw Error('Group unavailable.');
     }catch(e){openModal('Telegram alerts','<p>'+esc(e.message)+'</p>')}
   }
   function openBell() {
