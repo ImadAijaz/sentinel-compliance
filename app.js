@@ -483,7 +483,7 @@
     // 45s poll saw no change so it never re-applied them. Re-applying here, at the single place
     // DATA is built, means every rebuild keeps them.
     attachUploads();
-    DATA = organizeRecords(DATA.filter(i=>i.scope!=='provider'||!/hiring\s*\/\s*in progress\s*[-–—]\s*not scheduled yet/i.test(String(i.entity||'').replace(/\s+/g,' '))));
+    DATA = organizeRecords(DATA.filter(i=>i.scope!=='provider'||!/^(?:credentiali?ng on hold$|hiring\s*\/\s*in progress\s*[-–—]\s*not scheduled yet)/i.test(String(i.entity||'').trim().replace(/\s+/g,' '))));
     // Exclude known mismatches from the Other view. Preserve original source and replacement uploads.
     DATA = DATA.map(i=>{
       if(i.scope!=='other'||!i.isFile)return i;
@@ -1255,9 +1255,19 @@ function photoLike(i) {
   function providerPhotoUrl(entityKey) { return "/api/provider?photo=1&e=" + encodeURIComponent(entityKey || ""); }
   function providerAvatar(name, items, className) {
     const fallback = esc(initials(name));
-    const photo = providerPhotoItem(items) || LIVE_SUPP.find(i=>items[0]?.entityKey&&i.entityKey===items[0].entityKey&&photoLike(i));
+    let photo = providerPhotoItem(items) || LIVE_SUPP.find(i=>items[0]?.entityKey&&i.entityKey===items[0].entityKey&&photoLike(i));
+    if(!photo && /\sDO$/i.test(name) && items[0]?.scope==='provider'){
+      const clean=s=>String(s||'').trim().replace(/\s+/g,' ').toLowerCase();
+      const base=clean(name).replace(/ do$/,'');
+      const keys=new Set(DATA.filter(i=>i.scope==='provider'&&i.active!==false&&clean(i.entity).replace(/ do$/,'')===base).map(i=>i.entityKey));
+      const matches=LIVE_SUPP.filter(i=>{
+        if(!photoLike(i)||!i.entityKey||clean(i.entity)!==base)return false;
+        try{return decodeURIComponent(i.fileLink).toLowerCase().includes('/provider/'+base+'/')}catch(_){return false}
+      });
+      if(keys.size===1 && new Set(matches.map(i=>i.entityKey)).size===1 && String(items[0].entityKey).replace(/(^|-)do(-|$)/i,'-').replace(/^-|-$/g,'')===matches[0].entityKey)photo=matches[0];
+    }
     return '<div class="' + className + '"><span>' + fallback + '</span>' +
-      (photo ? '<img src="' + esc(providerPhotoUrl(items[0].entityKey)) + '" alt="" onerror="this.style.display=\'none\'">' : '') + '</div>';
+      (photo ? '<img src="' + esc(providerPhotoUrl(photo.entityKey)) + '" alt="" onerror="this.style.display=\'none\'">' : '') + '</div>';
   }
 
   // open a proof file straight in the Microsoft 365 (Office/Outlook) web viewer
