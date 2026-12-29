@@ -3227,8 +3227,10 @@ function photoLike(i) {
     try{
       const r=await fetch('/api/digest?telegram=setup',{method:'POST',headers:{'X-Sentinel-Action':'telegram'}});
       const a=await r.json();if(!r.ok||!a.ok)throw Error(a.message||'Connection unavailable.');
-      if(a.connected){openModal('Telegram alerts','<p><strong>Sentinel | Compliance Alerts</strong><br>Private group</p><p>'+(a.next?'<b>Every 15 days</b> · Next summary '+esc(a.next)+'<br>Urgency changes checked daily<br>Last check '+esc(a.checked)+' · '+Number(a.tracked)+' dated items':'Schedule awaiting initialization')+'</p><button id="tgTest" class="flow-node">Send one test</button>');
-        $('#tgTest').onclick=async function(){this.disabled=true;try{const result=await fetch('/api/digest?telegram=test',{method:'POST',headers:{'X-Sentinel-Action':'telegram'}});const info=await result.json();this.textContent=info.ok?'Test sent':info.message||'Check Telegram before retrying'}catch(_){this.textContent='Delivery failed'}};return;}
+      if(a.connected){openModal('Telegram alerts','<p><strong>Sentinel | Compliance Alerts</strong><br>Private group</p><p>'+(a.next?'<b>Every 15 days</b> · Next summary '+esc(a.next)+'<br>Urgency changes checked daily<br>Last check '+esc(a.checked)+' · '+Number(a.tracked)+' dated items':'Schedule awaiting initialization')+'</p><button id="tgTest" class="flow-node">Test 15-day summary</button> <button id="tgChangeTest" class="flow-node">Test Critical → Urgent</button>');
+        const preview=action=>async function(){this.disabled=true;try{const result=await fetch('/api/digest?telegram='+action,{method:'POST',headers:{'X-Sentinel-Action':'telegram'}});const info=await result.json();this.textContent=info.ok?'Test sent':info.message||'Check Telegram before retrying'}catch(_){this.textContent='Check Telegram before retrying'}};
+        $('#tgTest').onclick=preview('test');
+        $('#tgChangeTest').onclick=preview('preview-change');return;}
       throw Error('Group unavailable.');
     }catch(e){openModal('Telegram alerts','<p>'+esc(e.message)+'</p>')}
   }
