@@ -19,7 +19,7 @@ async function photoRecords() {
   if (!photoRecordsPending) photoRecordsPending = (async () => {
     const token = await accessToken();
     const live = Object.values((await readJsonAt(token, SUPP)) || {}).filter(photoLike);
-    const items = live.concat((data.items || []).filter(photoLike));
+    const items = live.concat((data.items || []).filter(photoLike)).sort((a,b)=>Number(/\.pdf(?:$|[?#])/i.test(a.fileLink))-Number(/\.pdf(?:$|[?#])/i.test(b.fileLink)));
     photoRecordsCache = { items, until: Date.now() + 60000 };
     return items;
   })();
@@ -36,10 +36,11 @@ function canUseProviders(session) {
   return !!(session && (session.admin || (Array.isArray(session.tabs) && session.tabs.includes("provider"))));
 }
 function photoLike(i) {
-  return !!(i && i.scope === "provider" && i.isFile && i.fileLink &&
-    /(?:^|\b)(?:photo|headshot|portrait)(?:\b|$)|badge[ _-]*photo/i.test(
-      [i.category, i.uploadName, i.fileLink].filter(Boolean).join(" ")
-    ));
+  if(!i||i.scope!=='provider'||!i.isFile||!i.fileLink)return false;
+  let path=String(i.fileLink).split(/[?#]/)[0];
+  try{path=decodeURIComponent(path)}catch(_){return false}
+  const name=path.split('/').pop().replace(/[_-]/g,' ');
+  return !/outlook.files|thumbnail|passport|driver.?s? license|do not use|photo id|photo identification|badge id|waiver|release|consent/i.test(path.replace(/[_-]/g,' ')) && /\b(photo|headshot|portrait|picture)\b/i.test(name) && /\.(pdf|png|jpe?g|webp)$/i.test(name);
 }
 async function readBody(req) {
   if (req.body && typeof req.body === "object") return req.body;
