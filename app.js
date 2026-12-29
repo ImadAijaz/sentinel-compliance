@@ -3471,6 +3471,7 @@ function photoLike(i) {
   }
 
   if(typeof module!=='undefined' && module.exports && typeof document==='undefined'){
+    window.SentinelEvidence=require('./lib/evidence');
     module.exports=function alertRows(items,overlay,attachments,supplemental,day){
       window.SENTINEL_SEED={items};window.alertDay=day;
       OVERLAY=Object.assign({edits:{},added:[],deleted:[],leads:{}},overlay);
