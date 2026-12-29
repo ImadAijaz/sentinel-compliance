@@ -3227,7 +3227,7 @@ function photoLike(i) {
     try{
       const r=await fetch('/api/digest?telegram=setup',{method:'POST',headers:{'X-Sentinel-Action':'telegram'}});
       const a=await r.json();if(!r.ok||!a.ok)throw Error(a.message||'Connection unavailable.');
-      if(a.connected){openModal('Telegram alerts','<p><strong>Sentinel | Compliance Alerts</strong><br>Private group · Daily alerts '+(a.daily?'on':'off')+'</p><button id="tgTest" class="flow-node">Send one test</button>');
+      if(a.connected){openModal('Telegram alerts','<p><strong>Sentinel | Compliance Alerts</strong><br>Private group</p><p>'+(a.next?'<b>Every 15 days</b> · Next summary '+esc(a.next)+'<br>Urgency changes checked daily<br>Last check '+esc(a.checked)+' · '+Number(a.tracked)+' dated items':'Schedule awaiting initialization')+'</p><button id="tgTest" class="flow-node">Send one test</button>');
         $('#tgTest').onclick=async function(){this.disabled=true;try{const result=await fetch('/api/digest?telegram=test',{method:'POST',headers:{'X-Sentinel-Action':'telegram'}});const info=await result.json();this.textContent=info.ok?'Test sent':info.message||'Check Telegram before retrying'}catch(_){this.textContent='Delivery failed'}};return;}
       throw Error('Group unavailable.');
     }catch(e){openModal('Telegram alerts','<p>'+esc(e.message)+'</p>')}
@@ -3475,15 +3475,15 @@ function photoLike(i) {
 
   if(typeof module!=='undefined' && module.exports && typeof document==='undefined'){
     window.SentinelEvidence=require('./lib/evidence');
-    module.exports=function alertRows(items,overlay,attachments,supplemental,day){
+    module.exports=function alertRows(items,overlay,attachments,supplemental,day,includeCurrent=false){
       window.SENTINEL_SEED={items};window.alertDay=day;
       OVERLAY=Object.assign({edits:{},added:[],deleted:[],leads:{}},overlay);
       ATTACHMENTS=attachments;LIVE_SUPP=supplemental;supportingIndexLoaded=true;
       buildData();
       return ['provider','staff','facility','other'].flatMap(scope=>tabItems(scope).map(i=>{
         const st=computeStatus(i);
-        return {scope,entity:cardName(i),category:i.category,date:i.expires,key:st.key,days:st.days};
-      }).filter(r=>['expired','urgent','critical','due'].includes(r.key)));
+        return {id:i.id,scope,entity:cardName(i),category:i.category,date:i.expires,key:st.key,days:st.days};
+      }).filter(r=>['expired','urgent','critical','due'].includes(r.key)||(includeCurrent&&r.key==='good')));
     };return;
   }
   // ---------- boot ----------
