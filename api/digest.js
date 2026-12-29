@@ -78,23 +78,35 @@ async function telegram(req,action){
   const store=(n,x)=>graph.writeJsonAt(auth,file(n),x);
   const api=async(method,body)=>{
     const r=await fetch('https://api.telegram.org/bot'+token+'/'+method,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
-    if(!r.ok)throw Error('Telegram request failed');const data=await r.json();if(!data.ok)throw Error('Telegram unavailable');return data.result;
+    const data=await r.json();if(!r.ok)throw Error('Telegram request failed');if(!data.ok)throw Error('Telegram unavailable');return data.result;
   };
   const [bot,target,size]=await Promise.all([api('getMe',{}),api('getChat',{chat_id:chat}),api('getChatMemberCount',{chat_id:chat})]);
   if(bot.username!=='WCGTXSentinelBot'||String(target.id)!==chat||target.username||!['group','supergroup'].includes(target.type)||target.title!=='Sentinel | Compliance Alerts'||size!==2)return fail('Verify the private Sentinel group and membership.');
-  if(action==='setup')return {ok:true,connected:true,daily};
-  if(!['daily','test'].includes(action))return fail('Unknown action');
+  if(!['setup','daily','test'].includes(action))return fail('Unknown action');
   const path='telegram_group_delivery',day=tgDay();
   if(action==='daily'&&(await read(path))?.sent===day)return {ok:true,skipped:true};
+  let stage='SharePoint';
+  try{
   const [roster,overlay,detected,uploads,supp]=await Promise.all([require('../lib/delta').applyRosterDelta(data.items||[]),read('app_state'),read('auto_detected'),read('uploads'),read('supplemental_detected')]);
   if(roster.deltaSuppressed||!supp||!roster.length||!Object.keys(supp).length) return fail('Incomplete data. Summary withheld.');
+  stage='Evidence';
   const attachments={...detected};const evidence=require('../lib/evidence');
   for(const [id,value] of Object.entries(uploads||{}))attachments[id]=evidence.choose(attachments[id],value);
   if(!Object.keys(TG_SECTIONS).every(s=>roster.some(i=>i.scope===s)))return fail('One or more sections did not load.');
+  stage='Dashboard';
   const rows=require('../app.js')(roster,overlay,attachments,Object.values(supp),day);
-  await api('sendMessage',{chat_id:chat,text:tgMessage(rows,day,action==='test'),parse_mode:'HTML',protect_content:true,link_preview_options:{is_disabled:true}});
+  stage='Summary';
+  const text=tgMessage(rows,day,action!=='daily');
+  if(action==='setup')return {ok:true,connected:true,daily};
+  stage='Telegram send';
+  await api('sendMessage',{chat_id:chat,text,parse_mode:'HTML',protect_content:true,link_preview_options:{is_disabled:true}});
   if(action==='daily')await store(path,{sent:day});
   return {ok:true,sent:true};
+  }catch(err){
+    const line=String(err.stack||'').match(/(?:app|digest|graph|delta|evidence)\.js:\d+:\d+/)?.[0]||'';
+    const kind=['ReferenceError','TypeError','RangeError','TimeoutError'].includes(err.name)?err.name:'Error';
+    return fail(stage+' · '+kind+' '+line);
+  }
 }
 module.exports = async (req, res) => {
   if(req.method==='POST'&&req.query?.telegram){
