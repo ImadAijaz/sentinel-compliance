@@ -271,9 +271,14 @@
         const permit=/alarm permit/i.test(i.category),key=st.key,title=i.category.replace(/^(Meeting|Inspection)\s*[—–-]\s*/i,'');
         const tag=key==='expired'?(permit?'Expired':'Past due'):key==='good'?'Scheduled':i.expires?st.label:missing?'Missing proof':i.permanent?'No expiry':'Verify date';
         const line=el('button','sd-line');line.onclick=()=>openDrawer(i,false);
-        const hint=missing?'Missing proof':i.expires&&key==='expired'?'Check for newer proof':opsGroup(i);
+        const hint=missing?(i.expires?'Missing proof · verify date':'Link the correct document'):i.expires&&key==='expired'?'Check for newer proof':opsGroup(i);
         line.innerHTML='<div class="sd-date">'+(i.expires?esc(fmtD(i.expires)):'No date')+'<small>'+(i.expires?(permit?'Expires':'Tracker due'):'On tracker')+'</small></div><div><strong>'+esc(title)+'</strong><small>'+esc(hint)+'</small></div><span class="sd-tag '+(missing&&rank({i,st,missing})>=3?'due':key)+'">'+esc(tag)+'</span>';
         card.appendChild(line);
+        if(/governing board/i.test(title)&&site==='Frisco ER'&&i.expires==='2026-09-11'){
+          const doc=refs.find(f=>/governing board mtg.2026.feb/i.test(proofName(f)));
+          const url=doc&&fileViewerUrl(doc);
+          if(url){const links=el('div','sd-ref'),a=el('a','','February 2026 board file ↗');links.style.margin='0 16px 12px';a.href=url;a.target='_blank';a.rel='noopener';links.appendChild(a);card.appendChild(links)}
+        }
         if(/qapi/i.test(title)&&i.expires==='2026-12-18'){
           const links=el('div','sd-ref','Verify December minutes');links.style.cssText='padding:0 16px 12px;align-items:center;font-size:12px';
           const patterns=site==='Frisco ER'?[/agenda.*pg 1.*12_16_2026/i,/agenda.*pg 2.*12_16_2026/i]:[/qapi.agenda.12_14_2026/i];
@@ -443,6 +448,18 @@
     // DATA is built, means every rebuild keeps them.
     attachUploads();
     DATA = organizeRecords(DATA);
+    // Exclude known mismatches from the Other view. Preserve original source and replacement uploads.
+    DATA = DATA.map(i=>{
+      if(i.scope!=='other'||!i.isFile||i.uploadName)return i;
+      const name=proofName(i),cat=i.category||'';
+      const mismatch=(/fire drill/i.test(cat)&&/alpha fire sprinkler/i.test(name))||
+        (/governing board/i.test(cat)&&/board of pharmacy certificate/i.test(name))||
+        (/staff meeting.*rn/i.test(cat)&&/binders location|front staff mtg/i.test(name))||
+        (/spbs/i.test(cat)&&/sysmex/i.test(name))||
+        (/generator/i.test(cat)&&/generator.agreement.2023|load test.09.24.2024/i.test(name));
+      if(!mismatch)return i;
+      return {...i,isFile:false,fileLink:'',centralProof:false,proofReview:'Verify the original tracker date. The previous attachment did not establish completion of this task.'};
+    });
   }
 
   // ---------- scope helpers ----------
