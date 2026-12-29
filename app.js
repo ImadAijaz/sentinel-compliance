@@ -361,7 +361,7 @@
     .site-panel>.site-title button{font-size:12px;letter-spacing:0;background:#ffffff14;color:white;border:1px solid #ffffff55;border-radius:8px;padding:8px 11px;cursor:pointer}
     .site-panel>.site-title button:hover{background:#ffffff30}
     .site-switch{display:flex;gap:12px;padding:0 14px;overflow:auto;background:#568aab09}
-    .site-switch button{flex:1;padding:13px 0 11px;color:inherit;font:600 12px/1.35 inherit;font-family:inherit;font-size:12px;font-weight:600;background:none;border:0;border-bottom:3px solid transparent;cursor:pointer;opacity:.75}
+    .site-switch button{flex:1;padding:13px 0 11px;color:inherit;line-height:1.35;font-family:inherit;font-size:12px;font-weight:600;background:none;border:0;border-bottom:3px solid transparent;cursor:pointer;opacity:.75}
     .site-switch b{display:inline-block;padding:2px 5px;border-radius:6px;background:#879bae25;font-variant-numeric:tabular-nums}
     .site-switch button[aria-pressed=true]{opacity:1;border-color:#0d9488;font-weight:750}
     .site-switch button:first-child b{background:#ffe2e6;color:#ae1435}
@@ -408,7 +408,7 @@
     let count=0;
     function note(title,body,proofs=[]){
       const key=title.split(' · ')[0], refs=proofs.filter(Boolean),i=refs[0];
-      let tag='Verify',type='',date='Verify date',caption='No confirmed expiry';
+      let tag='Verify',type='',date='—',caption='Verify date';
       if(key==='COLA'){
         title=title.split(' · ')[1];
         if(title.includes('accreditation')){date='Unverified';caption='Certificate';tag='Verify proof';type='due'}
@@ -419,7 +419,7 @@
       else if(key==='Fire inspection'){title='Fire clearance';body='Confirm closure of inspection findings.'}
       else if(key==='Hospital transfer'){title='Hospital transfer agreement';body=refs.length?'Verify continued coverage.':'No signed copy identified. Check the binder.'}
       else if(i&&i.expires&&i.isFile){const st=computeStatus(i);date=fmtD(i.expires);caption='Expires';tag=st.label;type=st.key;body='Check for a renewal.';title=key}
-      else {title=key+(i&&i.number&&!/EIN/i.test(key)?' #'+i.number:'');tag='Missing proof';type='due';date='No file';caption='Tracker only';body=/x-ray/i.test(key)?'Link the radiation registration certificate and verify expiry.':'Link the source document.';if(i&&i.expires){date=fmtD(i.expires);caption='Tracker only'}}
+      else {title=key+(i&&i.number&&!/EIN/i.test(key)?' #'+i.number:'');tag='Missing proof';type='due';date='—';caption='Tracker only';body=/x-ray/i.test(key)?'Link the radiation registration certificate and verify expiry.':'Link the source document.';if(i&&i.expires){date=fmtD(i.expires);caption='Tracker only'}}
       count++;
       const row=el('div','sd-line');row.style.order=type==='expired'?1:type==='urgent'?1.5:type==='critical'?2:type==='late'?3:4;
       row.innerHTML='<div class="sd-date">'+esc(date)+'<small>'+esc(caption)+'</small></div><div><strong>'+esc(title)+'</strong><small>'+esc(body)+'</small><div class="sd-ref"></div></div><span class="sd-tag '+type+'">'+esc(tag)+'</span>';
@@ -483,7 +483,7 @@
     // 45s poll saw no change so it never re-applied them. Re-applying here, at the single place
     // DATA is built, means every rebuild keeps them.
     attachUploads();
-    DATA = organizeRecords(DATA.filter(i=>i.scope!=='provider'||!/hiring\s*\/\s*in progress\s*[-–—]\s*not scheduled yet/i.test(i.entity||'')));
+    DATA = organizeRecords(DATA.filter(i=>i.scope!=='provider'||!/hiring\s*\/\s*in progress\s*[-–—]\s*not scheduled yet/i.test(String(i.entity||'').replace(/\s+/g,' '))));
     // Exclude known mismatches from the Other view. Preserve original source and replacement uploads.
     DATA = DATA.map(i=>{
       if(i.scope!=='other'||!i.isFile)return i;
@@ -891,8 +891,8 @@
     if (s.expired + s.urgent + s.critical === 0) { b.innerHTML = ""; return; }
     b.className = "alert-banner glass";
     b.innerHTML = '<span class="pulse"></span><div class="ab-text"><b>' + (s.expired + s.urgent + s.critical) +
-      ' item' + (s.expired + s.urgent + s.critical > 1 ? "s" : "") + ' need immediate attention</b> — ' +
-      s.expired + (state.tab==='other' ? ' past due and ' : ' expired and ') + s.urgent + ' urgent · ' + s.critical + ' critical in this tab.</div>';
+      (s.expired + s.urgent + s.critical === 1 ? ' item needs' : ' items need') + ' immediate attention</b> — ' +
+      s.expired + (state.tab==='other' ? ' past due · ' : ' expired · ') + s.urgent + ' urgent · ' + s.critical + ' critical in this tab.</div>';
   }
 
   function renderTabs() {
@@ -1255,7 +1255,7 @@ function photoLike(i) {
   function providerPhotoUrl(entityKey) { return "/api/provider?photo=1&e=" + encodeURIComponent(entityKey || ""); }
   function providerAvatar(name, items, className) {
     const fallback = esc(initials(name));
-    const photo = providerPhotoItem(items);
+    const photo = providerPhotoItem(items) || LIVE_SUPP.find(i=>items[0]?.entityKey&&i.entityKey===items[0].entityKey&&photoLike(i));
     return '<div class="' + className + '"><span>' + fallback + '</span>' +
       (photo ? '<img src="' + esc(providerPhotoUrl(items[0].entityKey)) + '" alt="" onerror="this.style.display=\'none\'">' : '') + '</div>';
   }
