@@ -472,7 +472,7 @@
       seedIds.add(it.id);
       out.push(Object.assign({}, it, OVERLAY.edits[it.id] || {}));
     });
-    (OVERLAY.added || []).forEach(it => { if (!del.has(it.id)) { seedIds.add(it.id); out.push(Object.assign({}, it)); } });
+    (OVERLAY.added || []).forEach(it => { if (!del.has(it.id)) { seedIds.add(it.id); out.push(Object.assign(it.scope==='other'&&!it.fileLink&&!it.centralProof?{isFile:false}:{}, it)); } });
     // Append live supplementals not already represented in the seed (avoid double-listing).
     LIVE_SUPP.forEach(it => { if (it && it.id && !seedIds.has(it.id) && !del.has(it.id)) out.push(Object.assign({}, it)); });
     DATA = out;
@@ -2790,6 +2790,7 @@ function photoLike(i) {
         const norm=v=>String(v||'').toLowerCase().replace(/^inspection\s*[-–—:]\s*/,'').replace(/[^a-z0-9]/g,'');
         if(!rec.expires){toast('Enter the tracker due date.');return;}
         if(DATA.some(i=>i.scope===rec.scope&&i.entity===rec.entity&&norm(i.category)===norm(rec.category))){toast('Already tracked. Edit the existing record.');return;}
+        if(!rec.fileLink)rec.isFile=false;
         rec.entityKey=DATA.find(i=>i.scope===rec.scope&&i.entity===rec.entity)?.entityKey||rec.entity;
       }
       saveItem(rec, isNew); logAudit(isNew ? "add" : "edit", rec); closeDrawer(); render(); toast(isNew ? "Item added." : "Changes saved.");
