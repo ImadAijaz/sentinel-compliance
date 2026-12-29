@@ -2,7 +2,7 @@
    SENTINEL — Compliance Command Center  (app logic)
    Pure vanilla JS. No build step, no server. Works by double-click (file://).
    ========================================================================== */
-(function () {
+(function (window) {
   "use strict";
 
   // ---------- tiny DOM helpers ----------
@@ -86,7 +86,7 @@
   function saveSession() { /* intentionally not persisted */ }
 
   // ---------- date / status engine ----------
-  function today() { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
+  function today() { const d = typeof document==='undefined'&&window.alertDay?new Date(window.alertDay+'T12:00:00'):new Date(); d.setHours(0, 0, 0, 0); return d; }
   function parseD(s) {
     if (!s) return null;
     const p = String(s).split("-");
@@ -623,7 +623,7 @@
       '<div class="field"><label>Master Password</label><input id="sPw" type="password" placeholder="Strong password"></div>' +
       '<div class="field"><label>Provider tab code</label><input id="sProv" type="password" placeholder="Provider Compliance code"></div>' +
       '<div class="field"><label>Facility tab code</label><input id="sFac" type="password" placeholder="Facility Compliance code"></div>' +
-      '<div class="field"><label>Other tab code</label><input id="sOth" type="password" placeholder="Other Compliance code"></div>' +
+      '<div class="field"><label>Operational Readiness tab code</label><input id="sOth" type="password" placeholder="Operational Readiness code"></div>' +
       '<button class="btn-primary" id="doSetup">Save &amp; enter</button>' +
       '<div class="auth-msg" id="authMsg"></div>' +
       '<div class="auth-foot">Only SHA-256 hashes are stored (in this browser). After saving you can download a <b>config.js</b> to ship the codes with the app.</div>'
@@ -747,7 +747,7 @@
   // tab access-code prompt
   function promptTabCode(tab, onOk) {
     const back = el("div", "auth-wrap"); back.style.background = "rgba(5,20,25,.7)";
-    const labels = { provider: "Provider Compliance", staff: "Staff Compliance", facility: "Facility Compliance", other: "Other Compliance" };
+    const labels = { provider: "Provider Compliance", staff: "Staff Compliance", facility: "Facility Compliance", other: "Operational Readiness" };
     back.innerHTML = '<div class="auth-card" style="width:min(380px,100%)">' +
       '<div class="logo-lockup" style="justify-content:center"><svg class="mark"><use href="#logo-sentinel"/></svg></div>' +
       '<div class="auth-sub" style="margin-top:10px">Enter access code for<br><b style="color:#fff;font-size:15px">' + labels[tab] + '</b></div>' +
@@ -896,7 +896,7 @@
   }
 
   function renderTabs() {
-    let defs = [["provider", "Provider Compliance"], ["staff", "Staff Compliance"], ["facility", "Facility Compliance"], ["other", "Other Compliance"]];
+    let defs = [["provider", "Provider Compliance"], ["staff", "Staff Compliance"], ["facility", "Facility Compliance"], ["other", "Operational Readiness"]];
     if (CURRENT_USER && CURRENT_USER.tabs) defs = defs.filter(d => CURRENT_USER.tabs.indexOf(d[0]) >= 0);
     const NAV_ICONS = {
       provider: '<path d="M4 21V7l8-4 8 4v14"/><path d="M9 21v-6h6v6"/>',
@@ -904,7 +904,7 @@
       facility: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>',
       other: '<path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/>',
     };
-    const SHORT = { provider: "Providers", staff: "Staff", facility: "Facilities", other: "Other" };
+    const SHORT = { provider: "Providers", staff: "Staff", facility: "Facilities", other: "Operational Readiness" };
     const t = $("#tabs"); t.innerHTML = "";
     defs.forEach(([k, label]) => {
       const cnt = tabItems(k).length;
@@ -913,7 +913,7 @@
       b.innerHTML = (locked
           ? '<svg class="lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>'
           : '<svg class="nav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">' + (NAV_ICONS[k] || "") + '</svg>') +
-        (SHORT[k] || label) + ' <span class="count">' + cnt + '</span>';
+        (k==='other'?'<span style="white-space:normal;text-align:left;line-height:1.2">Operational Readiness</span>':SHORT[k] || label) + ' <span class="count">' + cnt + '</span>';
       b.onclick = () => {
         if (!UNLOCKED.has(k)) { promptTabCode(k, () => { state.tab = k; state.status = ""; render(); }); return; }
         state.tab = k; state.status = ""; render();
@@ -2397,7 +2397,7 @@ function photoLike(i) {
       const labels = [...new Set(arr.map(classify))].sort();
       sg = {order:labels.map(s=>[s]), of:{}, other:'Additional records', index:i=>labels.indexOf(classify(i))};
     }
-    const tabLabel = tab === "provider" ? "Providers" : tab === "staff" ? "Staff" : tab === "facility" ? "Facilities" : "Operations";
+    const tabLabel = tab === "provider" ? "Providers" : tab === "staff" ? "Staff" : tab === "facility" ? "Facilities" : "Operational Readiness";
     const groups = {};
     arr.forEach(i => (groups[cardName(i)] = groups[cardName(i)] || []).push(i));
 
@@ -2756,7 +2756,7 @@ function photoLike(i) {
     $("#drawer").innerHTML =
       '<div class="drawer-head"><div><div class="dh-cat">' + (isNew ? "Add compliance item" : "Edit item") + '</div><div class="dh-ent">' + esc(it.entity || "") + '</div></div><button class="drawer-close" id="dClose">×</button></div>' +
       '<div class="drawer-body">' +
-      '<div class="dfield"><div class="dl">Scope</div><select id="eScope"><option value="provider"' + (it.scope === "provider" ? " selected" : "") + '>Provider</option><option value="facility"' + (it.scope === "facility" ? " selected" : "") + '>Facility</option><option value="other"' + (it.scope === "other" ? " selected" : "") + '>Other</option></select></div>' +
+      '<div class="dfield"><div class="dl">Scope</div><select id="eScope"><option value="provider"' + (it.scope === "provider" ? " selected" : "") + '>Provider</option><option value="facility"' + (it.scope === "facility" ? " selected" : "") + '>Facility</option><option value="other"' + (it.scope === "other" ? " selected" : "") + '>Operational Readiness</option></select></div>' +
       fld("Entity (provider or facility name)", "eEntity", it.entity) +
       fld("Category", "eCat", it.category) +
       fld("Issuing authority", "eAuth", it.authority) +
@@ -2832,7 +2832,7 @@ function photoLike(i) {
   function doPrint() { Object.keys(state.openGroups).forEach(k => state.openGroups[k] = true); renderContent(); setTimeout(() => window.print(), 200); }
 
   function emailMe() {
-    const scopes = [["provider", "Provider Compliance"], ["facility", "Facility Compliance"], ["other", "Other Compliance"]].filter(s => !CURRENT_USER || CURRENT_USER.tabs.indexOf(s[0]) >= 0);
+    const scopes = [["provider", "Provider Compliance"], ["facility", "Facility Compliance"], ["other", "Operational Readiness"]].filter(s => !CURRENT_USER || CURRENT_USER.tabs.indexOf(s[0]) >= 0);
     const ip = "width:100%;padding:9px 11px;border-radius:8px;border:1px solid var(--hair);background:var(--surface-solid);color:var(--ink)";
     const inbox = (window.SENTINEL_AUTH && window.SENTINEL_AUTH.email) || "your inbox";
     const rows = scopes.map(s => '<label class="toggle-pill" style="display:flex;gap:10px;cursor:pointer;border:1px solid var(--hair);border-radius:10px;padding:10px 12px;margin-bottom:8px"><input type="checkbox" class="em-scope" value="' + s[0] + '" checked> <b>' + s[1] + '</b></label>').join("");
@@ -3222,6 +3222,17 @@ function photoLike(i) {
   // ================= NOTIFICATION BELL =================
   function bellCount() { let n = 0; unlockedItems().forEach(i => { const k = computeStatus(i).key; if (k === "expired" || k === "urgent" || k === "critical") n++; }); return n; }
   function updateBell() { const b = $("#bellCount"); if (!b) return; const n = bellCount(); b.textContent = n; b.style.display = n ? "inline-flex" : "none"; }
+  async function telegramSetup(confirmLink=false){
+    openModal('Telegram alerts','<p>Checking connection…</p>');
+    try{
+      const r=await fetch('/api/digest?telegram='+(confirmLink?'confirm':'setup'),{method:'POST',headers:{'X-Sentinel-Action':'telegram'}});
+      const a=await r.json();if(!r.ok||!a.ok)throw Error(a.message||'Connection unavailable.');
+      if(a.connected){openModal('Telegram alerts','<p>Private chat connected. Daily alerts run at 13:00 UTC.</p><button id="tgTest" class="flow-node">Send test summary</button>');
+        $('#tgTest').onclick=async function(){this.disabled=true;try{const result=await fetch('/api/digest?telegram=test',{method:'POST',headers:{'X-Sentinel-Action':'telegram'}});this.textContent=(await result.json()).ok?'Sent':'Delivery failed'}catch(_){this.textContent='Delivery failed'}};return;}
+      openModal('Connect Telegram','<p>Open your private bot and press Start. Return here within 10 minutes.</p><a class="flow-node" target="_blank" rel="noopener noreferrer" href="'+esc(a.url)+'">Open Telegram ↗</a> <button class="flow-node" id="tgConfirm">Confirm private chat</button>');
+      $('#tgConfirm').onclick=()=>telegramSetup(true);
+    }catch(e){openModal('Telegram alerts','<p>'+esc(e.message)+'</p>')}
+  }
   function openBell() {
     const all = unlockedItems();
     if (!all.length) { openModal("Alerts &amp; upcoming", LOCK_MSG); return; }
@@ -3230,7 +3241,8 @@ function photoLike(i) {
     function list(items) { return items.slice(0, 50).map((it, i) => { const st = computeStatus(it); return '<div class="pal-item" data-id="' + esc(it.id) + '"><div class="ico s-' + st.key + '" style="width:30px;height:30px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' + ICONS[iconFor(it)] + '</svg></div><div style="flex:1"><div class="pal-cat">' + esc(it.category) + '</div><div class="pal-ent">' + esc(it.entity) + " · " + it.scope + '</div></div><div class="status-badge s-' + st.key + '">' + countdownText(st) + '</div></div>'; }).join(""); }
     const body = '<h3 style="margin:0 0 8px;font-size:13px;color:var(--st-expired)">Needs attention now (' + urgent.length + ')</h3>' + (urgent.length ? list(urgent) : '<div class="item-sub">None.</div>') +
       '<h3 style="margin:18px 0 8px;font-size:13px;color:var(--st-due)">Coming up — upcoming (' + soon.length + ')</h3>' + (soon.length ? list(soon) : '<div class="item-sub">None.</div>');
-    openModal("Alerts &amp; upcoming", body);
+    openModal("Alerts &amp; upcoming", (isAdmin()?'<button class="flow-node" id="tgSetup">Telegram alerts</button>':'')+body);
+    if($('#tgSetup'))$('#tgSetup').onclick=()=>telegramSetup();
     [...$("#modalInner").querySelectorAll(".pal-item")].forEach(r => r.onclick = () => { const it = DATA.find(x => x.id === r.dataset.id); if (!it) return; closeModal(); const go = () => { state.tab = it.scope; render(); openDrawer(it, false); }; if (UNLOCKED.has(it.scope)) go(); else promptTabCode(it.scope, go); });
   }
 
@@ -3311,7 +3323,7 @@ function photoLike(i) {
   function emailProviders() { svc("/api/email-providers", "✓ Reminder emails sent to providers.", "Email each provider their own expiring credentials now? Only providers with an email on file and items due within 90 days will be contacted."); }
 
   // ================= MANAGE ACCESS (Microsoft accounts + per-tab permissions) =================
-  const TAB_DEFS = [["provider", "Provider"], ["staff", "Staff"], ["facility", "Facility"], ["other", "Other"]];
+  const TAB_DEFS = [["provider", "Provider"], ["staff", "Staff"], ["facility", "Facility"], ["other", "Operational Readiness"]];
   function openAccessPanel() {
     openModal("Manage access", '<div class="item-sub">Loading…</div>');
     let me = "";
@@ -3409,6 +3421,12 @@ function photoLike(i) {
     buildData();          // rebuilds DATA and re-applies ATTACHMENTS via attachUploads()
   }
   function handleDeepLink() {
+    const alert=new URLSearchParams(location.search).get('alerts');
+    if(['provider','staff','facility','other'].includes(alert)&&UNLOCKED.has(alert)&&(!CURRENT_USER||CURRENT_USER.tabs.includes(alert))){
+      const severity=new URLSearchParams(location.search).get('severity');
+      state.tab=alert;state.status=['expired','urgent','critical','due'].includes(severity)?severity:'';
+      state.view='list';state.sort='status';state.showInactive=false;state.facility='all';state.quickView='';state.category='';state.search='';state.drill=[];render();return;
+    }
     const m = /[#&]item=([^&]+)/.exec(location.hash); if (!m) return;
     const id = decodeURIComponent(m[1]); const it = DATA.find(x => x.id === id);
     try { history.replaceState(null, "", location.href.split("#")[0]); } catch (e) {}
@@ -3453,10 +3471,22 @@ function photoLike(i) {
     return used ? arr : null;
   }
 
+  if(typeof module!=='undefined' && module.exports && typeof document==='undefined'){
+    module.exports=function alertRows(items,overlay,attachments,supplemental,day){
+      window.SENTINEL_SEED={items};window.alertDay=day;
+      OVERLAY=Object.assign({edits:{},added:[],deleted:[],leads:{}},overlay);
+      ATTACHMENTS=attachments;LIVE_SUPP=supplemental;supportingIndexLoaded=true;
+      buildData();
+      return ['provider','staff','facility','other'].flatMap(scope=>tabItems(scope).map(i=>{
+        const st=computeStatus(i);
+        return {scope,entity:cardName(i),category:i.category,date:i.expires,key:st.key,days:st.days};
+      }).filter(r=>['expired','urgent','critical','due'].includes(r.key)));
+    };return;
+  }
   // ---------- boot ----------
   if ("serviceWorker" in navigator && location.protocol.indexOf("http") === 0) {
     try { navigator.serviceWorker.register("service-worker.js").catch(() => {}); } catch (e) {}
   }
   document.addEventListener("DOMContentLoaded", bootSentinel);
   if (document.readyState !== "loading") bootSentinel();
-})();
+})(typeof window==='undefined'?{}:window);
