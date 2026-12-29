@@ -450,15 +450,18 @@
     DATA = organizeRecords(DATA);
     // Exclude known mismatches from the Other view. Preserve original source and replacement uploads.
     DATA = DATA.map(i=>{
-      if(i.scope!=='other'||!i.isFile||i.uploadName)return i;
+      if(i.scope!=='other'||!i.isFile)return i;
       const name=proofName(i),cat=i.category||'';
-      const mismatch=(/fire drill/i.test(cat)&&/alpha fire sprinkler/i.test(name))||
+      const mismatch=(/medical staff meeting/i.test(cat)&&/all staff mtg/i.test(name))||
+        (/fire drill/i.test(cat)&&/alpha fire sprinkler/i.test(name))||
         (/governing board/i.test(cat)&&/board of pharmacy certificate/i.test(name))||
         (/staff meeting.*rn/i.test(cat)&&/binders location|front staff mtg/i.test(name))||
         (/spbs/i.test(cat)&&/sysmex/i.test(name))||
         (/generator/i.test(cat)&&/generator.agreement.2023|load test.09.24.2024/i.test(name));
       if(!mismatch)return i;
-      return {...i,isFile:false,fileLink:'',centralProof:false,proofReview:'Verify the original tracker date. The previous attachment did not establish completion of this task.'};
+      const clearDate=/spbs/i.test(cat)&&i.expires==='2026-10-16';
+      const reason='Verify the next due date and attach the correct record. The previous file did not establish completion.';
+      return {...i,isFile:false,fileLink:'',uploadName:'',centralProof:false,expires:clearDate?'':i.expires,notes:clearDate?reason:[reason,i.notes].filter(Boolean).join(' ')};
     });
   }
 
