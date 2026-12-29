@@ -76,15 +76,66 @@ function tgMessage(rows,day,test){
   lines.push('','<a href="'+root+'">Open Sentinel ↗</a>');
   return lines.join('\n');
 }
-async function telegram(req,action){
+const tgRoot='https://sentinel-compliance-kappa.vercel.app/';
+const tgHook=tgRoot+'api/digest?telegram=updates';
+const hookKey=token=>require('node:crypto').createHmac('sha256',token).update('sentinel-group-updates-v1').digest('hex');
+const tgAreas={providers:['provider','Providers'],staff:['staff','Staff'],facilities:['facility','Facilities'],cher:['facility','Castle Hills ER'],frisco:['facility','Frisco ER'],operations:['other','Operational Readiness'],cherops:['other','Castle Hills ER'],friscoops:['other','Frisco ER']};
+const tgFilters={expired:['expired','🔴 Expired'],urgent:['urgent','🚨 Urgent · 0–44 days'],critical:['critical','🟠 Critical · 45–90 days'],upcoming:['due','🟡 Upcoming · 91–120 days'],all:['','All alerts']};
+const tgButton=(text,callback_data)=>({text,callback_data});
+const tgHome=[[tgButton('Providers','providers'),tgButton('Staff','staff')],[tgButton('Facilities','facilities')],[tgButton('Operational Readiness','operations')]];
+function tgRequest(update,chat){
+  const cb=update?.callback_query,m=cb?cb.message:update?.message;
+  if(String(m?.chat?.id)!==chat||!['group','supergroup'].includes(m.chat.type)||(cb?cb.from:m.from)?.is_bot)return;
+  const raw=cb?cb.data:(m.text||'').trim().match(/^\/([a-z0-9_]+)(?:@WCGTXSentinelBot)?$/i)?.[1];
+  const match=String(raw||'').toLowerCase().match(/^(menu|start|help|providers|staff|facilities|cher|frisco|operations|cherops|friscoops)(?:_(expired|urgent|critical|upcoming|all)(?:_(\d{1,4}))?)?$/);
+  if(!match)return;
+  return {area:match[1],level:match[2],page:Number(match[3]||0),cb};
+}
+function tgPanel(query,rows,day){
+  const {area,level,cb}=query,info=tgAreas[area];
+  const panel=(text,inline_keyboard)=>({text,reply_markup:{inline_keyboard},parse_mode:'HTML',link_preview_options:{is_disabled:true}});
+  if(!info)return panel('<b>Sentinel · Alert center</b>\nChoose a section.\n\n<i>Shortcut</i> /cher_critical',tgHome);
+  const [scope,title]=info,site=['cher','frisco','cherops','friscoops'].includes(area);
+  const heading='<b>'+title+(site&&scope==='other'?' · Operations':'')+'</b>';
+  const menu=tgButton('‹ Sections','menu');
+  if(!level){
+    const buttons=[];
+    if(['facilities','operations'].includes(area)){
+      const suffix=area==='operations'?'ops':'';
+      buttons.push([tgButton('Castle Hills ER','cher'+suffix),tgButton('Frisco ER','frisco'+suffix)]);
+    }
+    for(const [k,[,label]] of Object.entries(tgFilters))buttons.push([tgButton(scope==='other'&&k==='expired'?'🔴 Past due':label,area+'_'+k)]);
+    buttons.push([menu]);return panel(heading+'\n'+(buttons.length===7?'Choose a site or filter both sites.':'Choose an alert type.'),buttons);
+  }
+  const [key,label]=tgFilters[level];
+  const list=rows.filter(r=>r.scope===scope&&(!site||r.entity===title)&&(!key||r.key===key)).sort((a,b)=>a.days-b.days);
+  const count=list.length,page=Math.min(query.page,Math.max(0,Math.ceil(count/6)-1)),offset=page*6;
+  const date=n=>{const d=new Date(day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'})};
+  const safe=s=>String(s||'').slice(0,90).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const lines=[heading,scope==='other'&&key==='expired'?'🔴 Past due':label,'', '<b>'+count+' matching alert'+(count===1?'':'s')+'</b> · '+date(0)];
+  if(!count)lines.push('No tracked dates in this range.');
+  for(const r of list.slice(offset,offset+6)){
+    const due=scope==='other'||/query|review|inspection|meeting/i.test(r.category);
+    const left=r.days<0?-r.days+'d overdue':r.days===0?'today':r.days+'d left';
+    lines.push('',TG_LEVELS[r.key].split(' ')[0]+' <b>'+safe(site?r.category:r.entity)+'</b>');
+    if(!site)lines.push(safe(r.category));
+    lines.push((due?'Due':r.days<0?'Expired':'Expires')+' '+date(r.days)+' · '+left);
+  }
+  const buttons=[],nav=[];
+  if(page)nav.push(tgButton('‹ Previous',area+'_'+level+'_'+(page-1)));
+  if(offset+6<count)nav.push(tgButton('Next ›',area+'_'+level+'_'+(page+1)));
+  if(nav.length)buttons.push(nav);
+  buttons.push([{text:'Open in Sentinel ↗',url:tgRoot+'?alerts='+scope+'&severity='+key+(site?'&site='+encodeURIComponent(title):'')}],[tgButton('‹ Filters',area),menu]);
+  return panel(lines.join('\n'),buttons);
+}
+async function telegram(req,action,query){
   const fail=message=>({ok:false,message});
   const daily=process.env.TELEGRAM_DAILY_ENABLED==='true';
   if(action==='daily'&&!daily)return {ok:true,skipped:true};
-  if(action!=='daily'&&!getSession(req)?.admin)return fail('Admin only');
+  if(!query&&action!=='daily'&&!getSession(req)?.admin)return fail('Admin only');
   const {token,chat}=JSON.parse(process.env.SENTINEL_TELEGRAM||'{}');
   if(!token||!/^-[0-9]+$/.test(chat))return fail('Group connection unavailable.');
   const graph=require('../lib/graph');
-  const auth=await graph.accessToken();
   const file=n=>graph.drivePath('_Sentinel/'+n+'.json');
   const read=n=>graph.readJsonAt(auth,file(n));
   const store=(n,x)=>graph.writeJsonAt(auth,file(n),x);
@@ -94,7 +145,31 @@ async function telegram(req,action){
   };
   const [bot,target,size]=await Promise.all([api('getMe',{}),api('getChat',{chat_id:chat}),api('getChatMemberCount',{chat_id:chat})]);
   if(bot.username!=='WCGTXSentinelBot'||String(target.id)!==chat||target.username||!['group','supergroup'].includes(target.type)||target.title!=='Sentinel | Compliance Alerts'||size!==2)return fail('Verify the private Sentinel group and membership.');
-  if(!['setup','daily','test'].includes(action))return fail('Unknown action');
+  const respond=async panel=>{
+    if(query.cb)await api('editMessageText',{chat_id:chat,message_id:query.cb.message.message_id,...panel});
+    else await api('sendMessage',{chat_id:chat,protect_content:true,...panel});
+    return {ok:true};
+  };
+  if(query){
+    if(query.cb)await api('answerCallbackQuery',{callback_query_id:query.cb.id}).catch(()=>{});
+    if(!query.level||!tgAreas[query.area])return respond(tgPanel(query));
+  }
+  if(action==='setup'){
+    const hook=await api('getWebhookInfo',{});
+    if(hook.url&&hook.url!==tgHook)return fail('A different Telegram webhook is connected.');
+    if(!hook.url){
+      const commands=[{command:'menu',description:'Browse Sentinel alerts'}];
+      for(const area of ['cher','frisco','providers','staff','facilities','operations','cherops','friscoops']){
+        const name=tgAreas[area][1]+(area.endsWith('ops')?' operations':'');
+        commands.push({command:area,description:name+' filters'});
+        for(const level of Object.keys(tgFilters))commands.push({command:area+'_'+level,description:name+' · '+tgFilters[level][1]});
+      }
+      await api('setMyCommands',{scope:{type:'chat',chat_id:chat},commands});
+      await api('setWebhook',{url:tgHook,secret_token:hookKey(token),allowed_updates:['message','callback_query'],max_connections:2});
+    }
+  }
+  const auth=await graph.accessToken();
+  if(!query&&!['setup','daily','test'].includes(action))return fail('Unknown action');
   const path='telegram_group_delivery',day=tgDay();
   if(action==='daily'&&(await read(path))?.sent===day)return {ok:true,skipped:true};
   let stage='SharePoint';
@@ -107,11 +182,12 @@ async function telegram(req,action){
   if(!Object.keys(TG_SECTIONS).every(s=>roster.some(i=>i.scope===s)))return fail('One or more sections did not load.');
   stage='Dashboard';
   const rows=require('../app.js')(roster,overlay,attachments,Object.values(supp),day);
+  if(query)return respond(tgPanel(query,rows,day));
   stage='Summary';
   const text=tgMessage(rows,day,action!=='daily');
   if(action==='setup')return {ok:true,connected:true,daily};
   stage='Telegram send';
-  await api('sendMessage',{chat_id:chat,text,parse_mode:'HTML',protect_content:true,link_preview_options:{is_disabled:true}});
+  await api('sendMessage',{chat_id:chat,text,reply_markup:{inline_keyboard:[[tgButton('Browse alerts','menu')]]},parse_mode:'HTML',protect_content:true,link_preview_options:{is_disabled:true}});
   if(action==='daily')await store(path,{sent:day});
   return {ok:true,sent:true};
   }catch(err){
@@ -124,6 +200,16 @@ module.exports = async (req, res) => {
   if(req.method==='POST'&&req.query?.telegram){
     res.setHeader('Cache-Control','no-store');
     const action=req.query.telegram;
+    if(action==='updates'){
+      const {token,chat}=JSON.parse(process.env.SENTINEL_TELEGRAM||'{}');
+      if(!token||req.headers['x-telegram-bot-api-secret-token']!==hookKey(token))return res.status(403).end();
+      const query=tgRequest(req.body,chat);
+      if(query)try{
+        const result=await telegram(req,action,query);
+        if(!result.ok)console.warn('Sentinel query withheld');
+      }catch(_){console.warn('Sentinel query failed')}
+      return res.status(200).end();
+    }
     if(req.headers['x-sentinel-action']!=='telegram'||!['setup','test'].includes(action)||!getSession(req)?.admin)return res.status(403).json({ok:false,message:'Admin only'});
     try{return res.status(200).json(await telegram(req,action))}catch(_){return res.status(503).json({ok:false,message:'Telegram is unavailable. Check the bot token and data connection.'})}
   }
