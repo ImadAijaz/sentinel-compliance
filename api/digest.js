@@ -38,7 +38,87 @@ function buildHtml(scopes) {
   return { html, subject: `Sentinel digest — ${nE} expired, ${nC} critical, ${nD} due` };
 }
 
+
+const TG_SECTIONS={provider:'Providers',staff:'Staff',facility:'Facilities',other:'Operational Readiness'};
+const TG_LEVELS={expired:'🔴 Expired',urgent:'🚨 Urgent',critical:'🟠 Critical',due:'🟡 Upcoming'};
+const tgDay=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Chicago'}).format(new Date());
+function tgMessage(rows,day,test){
+  const clean=s=>String(s||'').replace(/[\r\n\t]+/g,' ').slice(0,42).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const root='https://sentinel-compliance-kappa.vercel.app/';
+  const lines=['<b>Sentinel · '+(test?'Test · ':'')+day+'</b>',rows.length+' tracked alerts · Central time'];
+  for(const [scope,title] of Object.entries(TG_SECTIONS)){
+    const items=rows.filter(r=>r.scope===scope);
+    lines.push('','<b>'+title+' · '+items.length+'</b>');
+    for(const [key,label] of Object.entries(TG_LEVELS)){
+      const matches=items.filter(i=>i.key===key).sort((a,b)=>key==='expired'?b.days-a.days:a.days-b.days);
+      const first=matches[0];
+      const name=key==='expired'&&scope==='other'?'🔴 Past due':label;
+      if(!first){lines.push(name+' 0');continue;}
+      const date=new Date(day+'T12:00:00Z');date.setUTCDate(date.getUTCDate()+first.days);
+      const stamp=date.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+      lines.push('<a href="'+root+'?alerts='+scope+'&amp;severity='+key+'">'+name+' '+matches.length+'</a> · '+stamp,
+        '   '+clean(first.entity)+' · '+clean(first.category));
+    }
+  }
+  lines.push('','One example per group. Tap a count for the full list.','Operational dates can be review deadlines.','<a href="'+root+'">Open Sentinel</a>');
+  return lines.join('\n');
+}
+async function telegram(req,action){
+  const token=(process.env.TELEGRAM_BOT_TOKEN||'').trim();
+  const owner=(process.env.TELEGRAM_OWNER_EMAIL||'').trim().toLowerCase();
+  const fail=message=>({ok:false,message});
+  if(!token||!owner)return fail('Set TELEGRAM_BOT_TOKEN and TELEGRAM_OWNER_EMAIL in production. Set CRON_SECRET for daily delivery.');
+  if(action!=='daily'){
+    const s=getSession(req);
+    if(!s||!s.admin||String(s.email||'').toLowerCase()!==owner)return fail('Only the configured Sentinel owner can connect this bot.');
+  }
+  const graph=require('../lib/graph');
+  const auth=await graph.accessToken();
+  const file=n=>graph.drivePath('_Sentinel/'+n+'.json');
+  const read=n=>graph.readJsonAt(auth,file(n));
+  const store=(n,x)=>graph.writeJsonAt(auth,file(n),x);
+  const sign=text=>require('node:crypto').createHmac('sha256',token).update(owner+'|'+text).digest('hex');
+  const api=async(method,body)=>{
+    const r=await fetch('https://api.telegram.org/bot'+token+'/'+method,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
+    if(!r.ok)throw Error('Telegram request failed');const data=await r.json();if(!data.ok)throw Error('Telegram unavailable');return data.result;
+  };
+  const path='telegram_kappa';
+  let config=await read(path);
+  const paired=config&&/^[1-9][0-9]+$/.test(String(config.chat))&&config.signature===sign('chat:'+config.chat);
+  if(action==='setup'||action==='confirm'){
+    if(paired)return {ok:true,connected:true};
+    if(action==='setup'){
+      const bot=await api('getMe',{});if(!/^[a-z0-9_]+$/i.test(bot.username))return fail('Invalid bot username.');
+      const code=require('node:crypto').randomBytes(20).toString('hex');
+      await store(path,{pending:sign('pair:'+code),started:Date.now()});
+      return {ok:true,url:'https://t.me/'+bot.username+'?start='+code};
+    }
+    if(!config?.pending||!(Date.now()-config.started<600000))return fail('Pairing expired. Open Telegram alerts again.');
+    const updates=await api('getUpdates',{limit:100,timeout:0});
+    const matches=updates.map(u=>u.message).filter(m=>m&&m.chat.type==='private'&&m.chat.id===m.from?.id&&m.date*1000>=config.started-3000&&/^\/start [a-f0-9]{40}$/.test(m.text||'')&&sign('pair:'+m.text.slice(7))===config.pending);
+    if(new Set(matches.map(m=>m.chat.id)).size!==1)return fail('No unique private chat matched. Reopen Telegram alerts and press Start in the bot.');
+    const chat=matches[0].chat.id;
+    await store(path,{chat,signature:sign('chat:'+chat)});return {ok:true,connected:true};
+  }
+  if(!paired)return fail('Connect your private Telegram chat in Sentinel first.');
+  const day=tgDay();if(action==='daily'&&config.sent===day)return {ok:true,skipped:true};
+  const [roster,overlay,detected,uploads,supp]=await Promise.all([require('../lib/delta').applyRosterDelta(data.items||[]),read('app_state'),read('auto_detected'),read('uploads'),read('supplemental_detected')]);
+  if(roster.deltaSuppressed||!supp||!roster.length||!Object.keys(supp).length) return fail('Incomplete data. Summary withheld.');
+  const attachments={...detected};const evidence=require('../lib/evidence');
+  for(const [id,value] of Object.entries(uploads||{}))attachments[id]=evidence.choose(attachments[id],value);
+  if(!Object.keys(TG_SECTIONS).every(s=>roster.some(i=>i.scope===s)))return fail('One or more sections did not load.');
+  const rows=require('../app.js')(roster,overlay,attachments,Object.values(supp),day);
+  await api('sendMessage',{chat_id:config.chat,text:tgMessage(rows,day,action==='test'),parse_mode:'HTML',protect_content:true,link_preview_options:{is_disabled:true}});
+  if(action==='daily')await store(path,{...config,sent:day});
+  return {ok:true,sent:true};
+}
 module.exports = async (req, res) => {
+  if(req.method==='POST'&&req.query?.telegram){
+    res.setHeader('Cache-Control','no-store');
+    const action=req.query.telegram;
+    if(req.headers['x-sentinel-action']!=='telegram'||!['setup','confirm','test'].includes(action)||!getSession(req)?.admin)return res.status(403).json({ok:false,message:'Admin only'});
+    try{return res.status(200).json(await telegram(req,action))}catch(_){return res.status(503).json({ok:false,message:'Telegram is unavailable. Check the bot token and data connection.'})}
+  }
   if (req.method === "OPTIONS") { res.status(204).end(); return; }
   // The GET path (the scheduled refresh) had NO authentication, so any anonymous caller could
   // trigger privileged Graph/Excel reads and rewrite the cached roster on demand. GET is now
@@ -97,6 +177,11 @@ module.exports = async (req, res) => {
     // own scheduled routine, not the app — so the daily cron now ONLY refreshes roster/staff
     // data silently and never emails anyone (previously it emailed every allowed user daily,
     // and twice over because the cron runs on both the delta and kappa deployments).
-    res.status(200).json({ ok: true, sent: 0, emailsDisabled: true, regen: regenInfo, facilityDocs: facSync });
+    let delivery={skipped:true};
+    if(req.method==='GET'&&require('../lib/session').isCronRequest(req)&&process.env.TELEGRAM_BOT_TOKEN){
+      try{delivery=regenInfo?.error||facSync?.error?{ok:false,message:'Source sync failed'}:await telegram(req,'daily')}catch(_){delivery={ok:false,message:'Telegram delivery failed'}}
+      if(!delivery.ok)console.warn('Sentinel daily Telegram digest withheld or failed');
+    }
+    res.status(200).json({ ok: true, sent: 0, emailsDisabled: true, regen: regenInfo, facilityDocs: facSync, telegram:delivery });
   } catch (e) { res.status(200).json({ ok: false, message: String(e.message || e) }); }
 };
