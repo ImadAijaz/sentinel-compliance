@@ -257,6 +257,33 @@
     if (/health|tb test|vaccin|immun|screen|hepatitis|flu shot/i.test(n)) return 'Health and screening';
     return 'Employment and personnel';
   }
+  function operationsCard(site,items){
+    const card=el('section','sd-card'),head=el('div','sd-head',esc(site)),go=el('button','flow-node','View facility →');
+    go.onclick=()=>navigate([site]);head.appendChild(go);card.appendChild(head);
+    const rows=items.map(i=>({i,st:computeStatus(i),missing:i.isFile===false&&!i.centralProof}));
+    const rank=r=>({expired:0,critical:1,due:2}[r.st.key]??(r.missing?3:r.i.expires?4:5));
+    rows.sort((a,b)=>rank(a)-rank(b)||String(a.i.expires||'').localeCompare(String(b.i.expires||''))||a.i.category.localeCompare(b.i.category));
+    const refs=referenceFiles.map(r=>r.item).concat(DATA).filter(f=>f.entity===site&&f.scope==='facility'&&f.isFile);
+    for(const [label,test] of [['Needs attention',r=>rank(r)<4],['Upcoming dates',r=>rank(r)===4],['No tracked date',r=>rank(r)===5]]){
+      const list=rows.filter(test);if(!list.length)continue;
+      card.appendChild(el('div','sd-head',label+' <span class="sd-tag">'+list.length+'</span>'));
+      for(const {i,st,missing} of list){
+        const permit=/alarm permit/i.test(i.category),key=st.key,title=i.category.replace(/^(Meeting|Inspection)\s*[—–-]\s*/i,'');
+        const tag=key==='expired'?(permit?'Expired':'Past due'):key==='good'?'Scheduled':i.expires?st.label:missing?'Missing proof':i.permanent?'No expiry':'Verify date';
+        const line=el('button','sd-line');line.onclick=()=>openDrawer(i,false);
+        const hint=missing?'Missing proof':i.expires&&key==='expired'?'Check for newer proof':opsGroup(i);
+        line.innerHTML='<div class="sd-date">'+(i.expires?esc(fmtD(i.expires)):'No date')+'<small>'+(i.expires?(permit?'Expires':'Tracker due'):'On tracker')+'</small></div><div><strong>'+esc(title)+'</strong><small>'+esc(hint)+'</small></div><span class="sd-tag '+(missing&&rank({i,st,missing})>=3?'due':key)+'">'+esc(tag)+'</span>';
+        card.appendChild(line);
+        if(/qapi/i.test(title)&&i.expires==='2026-12-18'){
+          const links=el('div','sd-ref','Verify December minutes');links.style.cssText='padding:0 16px 12px;align-items:center;font-size:12px';
+          const patterns=site==='Frisco ER'?[/agenda.*pg 1.*12_16_2026/i,/agenda.*pg 2.*12_16_2026/i]:[/qapi.agenda.12_14_2026/i];
+          patterns.forEach((re,n)=>{const file=refs.find(f=>re.test(proofName(f)));const url=file&&fileViewerUrl(file);if(url){const a=el('a','',patterns.length===1?'Dec 14 agenda ↗':'Dec 16 agenda p.'+(n+1)+' ↗');a.href=url;a.target='_blank';a.rel='noopener';links.appendChild(a)}});
+          card.appendChild(links);
+        }
+      }
+    }
+    return card;
+  }
   function opsGroup(i) {
     const n = i.category || '';
     if (/qapi/i.test(n)) return 'QAPI meetings';
@@ -849,7 +876,7 @@
       '<button id="qClear" class="q-clear" title="Clear search"' + (state.search ? '' : ' style="display:none"') + '>×</button></div>' +
       '<select class="ctrl" id="sortF" title="Sort by">' + sorts.map(([v, lab]) => '<option value="' + v + '"' + ((state.sort || "name") === v ? " selected" : "") + '>Sort: ' + lab + '</option>').join("") + '</select>' +
       '<select class="ctrl" id="catF"><option value="">All categories</option>' + cats.map(c => '<option' + (state.category === c ? " selected" : "") + '>' + esc(c) + '</option>').join("") + '</select>' +
-      (state.tab !== "provider" ? (function () { var its = tabItems(state.tab); var fc = function (fac) { var s = {}; its.forEach(function (i) { var f = i.scope === "staff" ? i.facility : i.entity; if (fac === "all" || f === fac) s[i.scope==='staff' ? cardName(i) : i.entityKey] = 1; }); return Object.keys(s).length; }; var facilities = Array.from(new Set([].concat((window.SENTINEL_SEED && window.SENTINEL_SEED.facilities) || [], ["Urgent Care Ennis", "Urgent Care Plano"], its.map(function(i){return i.scope === "staff" ? i.facility : i.entity;}).filter(Boolean)))); if(state.tab==='facility') facilities=facilities.filter(n=>!/^Urgent Care (Ennis|Plano)$/i.test(n)); var options = [["all", "All"]].concat(facilities.map(function(f){return [f, f.replace(/^(Urgent Care )/, "UC ").replace(/ ER$/, "")];})); return '<div class="chips" id="facChips">' + options.map(function (o) { return '<button class="chip' + (state.facility === o[0] ? " on" : "") + '" data-f="' + esc(o[0]) + '">' + esc(o[1]) + ' <span class="c">' + fc(o[0]) + '</span></button>'; }).join("") + '</div>'; })() : '') +
+      (state.tab !== "provider" ? (function () { var its = tabItems(state.tab); var fc = function (fac) { var s = {}; its.forEach(function (i) { var f = i.scope === "staff" ? i.facility : i.entity; if (fac === "all" || f === fac) s[i.scope==='staff' ? cardName(i) : i.entityKey] = 1; }); return Object.keys(s).length; }; var facilities = Array.from(new Set([].concat((window.SENTINEL_SEED && window.SENTINEL_SEED.facilities) || [], ["Urgent Care Ennis", "Urgent Care Plano"], its.map(function(i){return i.scope === "staff" ? i.facility : i.entity;}).filter(Boolean)))); if(state.tab==='other') facilities=facilities.filter(n=>fc(n)>0); if(state.tab==='facility') facilities=facilities.filter(n=>!/^Urgent Care (Ennis|Plano)$/i.test(n)); var options = [["all", "All"]].concat(facilities.map(function(f){return [f, f.replace(/^(Urgent Care )/, "UC ").replace(/ ER$/, "")];})); return '<div class="chips" id="facChips">' + options.map(function (o) { return '<button class="chip' + (state.facility === o[0] ? " on" : "") + '" data-f="' + esc(o[0]) + '">' + esc(o[1]) + ' <span class="c">' + fc(o[0]) + '</span></button>'; }).join("") + '</div>'; })() : '') +
       (state.tab === "provider" || state.tab === "staff" ? '<label class="toggle-pill"><input type="checkbox" id="inact"' + (state.showInactive ? " checked" : "") + '> Show inactive</label>' : '') +
       '<div class="spacer" style="flex:1"></div>' +
       '<div class="seg" id="viewSeg">' +
@@ -2326,7 +2353,7 @@
     c.appendChild(flow);
     if (!state.search && !state.status && !state.quickView && tab === 'facility' && state.drill.length === 1) reviewPanel(c,state.drill[0]);
     if (tab === 'facility' && !state.drill.length && !state.search) c.appendChild(el('p','item-sub','Expiration counts alone cannot confirm state readiness. Select All for follow-ups from the Dec 23, 2026 review. Check for newer evidence before requesting replacements.'));
-    if (tab === 'other' && !state.drill.length && !state.search) c.appendChild(el('p','item-sub','Select a site for recurring meetings, inspections and permits. Past due dates require review. Meeting files are in Facilities → site → Supporting files.'));
+    if (tab === 'other' && !state.drill.length && !state.search) c.appendChild(el('p','item-sub','Select a row to open its record. Past due means the tracker date passed. Verify completion against the latest files.'));
 
     const grid = el("div", "hgrid hgrid-wide" + (state._flip ? " flip-in" : ""));
     state._flip = false;
@@ -2354,7 +2381,10 @@
         bin.onclick = openRecycleBin;
         grid.appendChild(bin);
       }
-      if(tab==='facility'){
+      if(tab==='other'){
+        grid.className='sd-grid';
+        sortedEntityNames(groups).forEach(name=>{if(groups[name].length)grid.appendChild(operationsCard(name,groups[name]))});
+      }else if(tab==='facility'){
         grid.className='sd-grid';
         sortedEntityNames(groups).forEach(name=>{if(!groups[name].length)return;if(!state.status&&!state.search&&!state.quickView)reviewPanel(grid,name,true);else grid.appendChild(expiryList(name,groups[name],true))});
       }else sortedEntityNames(groups).forEach((name, i) => grid.appendChild(entityTile(name, groups[name], tab, i + 1)));
