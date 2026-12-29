@@ -1,7 +1,7 @@
 // Digest email.
 //  POST {scopes:[...]} (signed-in "Email me") -> sends to the signed-in user's own inbox,
 //       limited to the tabs they're allowed (and the scopes they picked).
-//  GET (Vercel Cron, daily) -> emails EACH allowed person their own tabs, to their own inbox.
+//  GET (Vercel Cron) refreshes data and checks Telegram reminders.
 // Sent via the Gmail SMTP relay. No hardcoded recipient.
 const nodemailer = require("nodemailer");
 const data = require("../data.json");
@@ -52,7 +52,7 @@ function tgMessage(rows,day,test){
     return d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
   };
   const total=k=>rows.filter(r=>r.key===k).length;
-  const lines=['<b>Sentinel'+(test?'  ·  TEST':'')+'  |  '+stamp(0)+'</b>',
+  const lines=['<b>Sentinel'+(test?'  ·  TEST':'  ·  15-day summary')+'  |  '+stamp(0)+'</b>',
     '<b>'+rows.length+' tracked alerts</b>', '',
     '🔴 <b>'+total('expired')+'</b> Expired / past due     🚨 <b>'+total('urgent')+'</b> Urgent',
     '🟠 <b>'+total('critical')+'</b> Critical     🟡 <b>'+total('due')+'</b> Upcoming',
@@ -128,10 +128,71 @@ function tgPanel(query,rows,day){
   buttons.push([{text:'Open in Sentinel ↗',url:tgRoot+'?alerts='+scope+'&severity='+key+(site?'&site='+encodeURIComponent(title):'')}],[tgButton('‹ Filters',area),menu]);
   return panel(lines.join('\n'),buttons);
 }
+// Compare dated records only. Store opaque IDs and buckets, never names or documents.
+const plus15=day=>new Date(Date.parse(day+'T00:00:00Z')+15*86400000).toISOString().slice(0,10);
+function tgSnapshot(records){
+  const buckets={},index=new Map();
+  for(const row of records){
+    if(row.id==null)throw Error('Missing record ID');
+    const id=require('node:crypto').createHash('sha256').update(JSON.stringify([row.scope,row.id])).digest('hex').slice(0,32);
+    buckets[id]=row.key;index.set(id,row);
+  }
+  return {buckets,index};
+}
+function tgChanges(changes,day){
+  const clean=s=>String(s||'').slice(0,64).replace(/[\r\n]+/g,' ').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const label=(k,s)=>k==='good'?'🟢 Current':k==='expired'&&s==='other'?'🔴 Past due':TG_LEVELS[k];
+  const messages=[];
+  for(const [scope,title] of Object.entries(TG_SECTIONS)){
+    const group=changes.filter(c=>c.row.scope===scope);
+    for(let i=0;i<group.length;i+=10){
+      const lines=['<b>'+title+' · Urgency changes</b>',day+' · '+group.length+' changed'+(group.length>10?' · Page '+(1+i/10)+'/'+Math.ceil(group.length/10):'')];
+      for(const {before,row:r} of group.slice(i,i+10)){
+        const stamp=new Date(day+'T12:00:00Z');stamp.setUTCDate(stamp.getUTCDate()+r.days);
+        const date=stamp.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+        const due=scope==='other'||/query|review|inspection|meeting/i.test(r.category);
+        const url=tgRoot+'?alerts='+scope+'&amp;severity='+(r.key==='good'?'':r.key)+(['facility','other'].includes(scope)?'&amp;site='+encodeURIComponent(r.entity):'');
+        lines.push('','<b>'+clean(r.entity)+'</b> · '+clean(r.category),label(before,scope)+' → <a href="'+url+'">'+label(r.key,scope)+'</a>',(due?'Due':r.days<0?'Expired':'Expires')+' '+date);
+      }
+      messages.push(lines.join('\n'));
+    }
+  }
+  return messages;
+}
+async function tgSchedule({records,rows,day,action,read,store,send}){
+  const path='telegram_schedule_kappa_v1';
+  const previous=await read(path);
+  const {buckets,index}=tgSnapshot(records);
+  if(!index.size)throw Error('No dated records');
+  const status=s=>({ok:true,connected:true,next:s.next,checked:s.checked,tracked:Object.keys(s.buckets).length});
+  if(!previous){
+    const initial={checked:day,next:plus15(day),buckets};
+    await store(path,initial);return status(initial);
+  }
+  if(!previous.buckets||!/^\d{4}-\d{2}-\d{2}$/.test(previous.next))throw Error('Schedule state invalid');
+  if(action==='setup'||previous.checked>=day)return status(previous);
+  const changes=[];
+  for(const [id,row] of index){
+    const before=previous.buckets[id];
+    if(before&&before!==row.key)changes.push({before,row});
+  }
+  const messages=tgChanges(changes,day);
+  let next=previous.next;
+  if(next<=day){
+    messages.push(tgMessage(rows,day,false));
+    do{next=plus15(next)}while(next<=day);
+  }
+  const sent=new Set(previous.sent||[]);
+  for(const text of messages){
+    const key=require('node:crypto').createHash('sha256').update(text).digest('hex');
+    if(sent.has(key))continue;
+    await send(text);sent.add(key);await store(path,{...previous,sent:[...sent]});
+  }
+  const current={checked:day,next,buckets};
+  await store(path,current);return {...status(current),sent:messages.length};
+}
 async function telegram(req,action,query){
   const fail=message=>({ok:false,message});
-  const daily=process.env.TELEGRAM_DAILY_ENABLED==='true';
-  if(action==='daily'&&!daily)return {ok:true,skipped:true};
   if(!query&&action!=='daily'&&!getSession(req)?.admin)return fail('Admin only');
   const {token,chat}=JSON.parse(process.env.SENTINEL_TELEGRAM||'{}');
   if(!token||!/^-[0-9]+$/.test(chat))return fail('Group connection unavailable.');
@@ -170,8 +231,7 @@ async function telegram(req,action,query){
   }
   const auth=await graph.accessToken();
   if(!query&&!['setup','daily','test'].includes(action))return fail('Unknown action');
-  const path='telegram_group_delivery',day=tgDay();
-  if(action==='daily'&&(await read(path))?.sent===day)return {ok:true,skipped:true};
+  const day=tgDay();
   let stage='SharePoint';
   try{
   const [roster,overlay,detected,uploads,supp]=await Promise.all([require('../lib/delta').applyRosterDelta(data.items||[]),read('app_state'),read('auto_detected'),read('uploads'),read('supplemental_detected')]);
@@ -181,14 +241,16 @@ async function telegram(req,action,query){
   for(const [id,value] of Object.entries(uploads||{}))attachments[id]=evidence.choose(attachments[id],value);
   if(!Object.keys(TG_SECTIONS).every(s=>roster.some(i=>i.scope===s)))return fail('One or more sections did not load.');
   stage='Dashboard';
-  const rows=require('../app.js')(roster,overlay,attachments,Object.values(supp),day);
+  const records=require('../app.js')(roster,overlay,attachments,Object.values(supp),day,true);
+  const rows=records.filter(r=>r.key!=='good');
   if(query)return respond(tgPanel(query,rows,day));
-  stage='Summary';
-  const text=tgMessage(rows,day,action!=='daily');
-  if(action==='setup')return {ok:true,connected:true,daily};
+  const send=text=>api('sendMessage',{chat_id:chat,text,reply_markup:{inline_keyboard:[[tgButton('Browse alerts','menu')]]},parse_mode:'HTML',protect_content:true,link_preview_options:{is_disabled:true}});
+  if(action==='setup'||action==='daily'){
+    if(!process.env.CRON_SECRET)return fail('Scheduler credential missing.');
+    stage='Schedule';return await tgSchedule({records,rows,day,action,read,store,send});
+  }
   stage='Telegram send';
-  await api('sendMessage',{chat_id:chat,text,reply_markup:{inline_keyboard:[[tgButton('Browse alerts','menu')]]},parse_mode:'HTML',protect_content:true,link_preview_options:{is_disabled:true}});
-  if(action==='daily')await store(path,{sent:day});
+  await send(tgMessage(rows,day,true));
   return {ok:true,sent:true};
   }catch(err){
     const line=String(err.stack||'').match(/(?:app|digest|graph|delta|evidence)\.js:\d+:\d+/)?.[0]||'';
@@ -267,12 +329,9 @@ module.exports = async (req, res) => {
       const { syncSavedFacilities } = require("../lib/facsync");
       facSync = await syncSavedFacilities();
     } catch (e) { facSync = { error: String(e.message || e).slice(0, 200) }; }
-    // Automatic digest emails are DISABLED. The 15-day email cadence is handled by the user's
-    // own scheduled routine, not the app — so the daily cron now ONLY refreshes roster/staff
-    // data silently and never emails anyone (previously it emailed every allowed user daily,
-    // and twice over because the cron runs on both the delta and kappa deployments).
+    // Scheduled mail stays off. Only authenticated cron runs the Telegram comparison.
     let delivery={skipped:true};
-    if(req.method==='GET'&&require('../lib/session').isCronRequest(req)&&process.env.SENTINEL_TELEGRAM&&process.env.TELEGRAM_DAILY_ENABLED==='true'){
+    if(req.method==='GET'&&require('../lib/session').isCronRequest(req)&&process.env.SENTINEL_TELEGRAM){
       try{delivery=regenInfo?.error||facSync?.error?{ok:false,message:'Source sync failed'}:await telegram(req,'daily')}catch(_){delivery={ok:false,message:'Telegram delivery failed'}}
       if(!delivery.ok)console.warn('Sentinel daily Telegram digest withheld or failed');
     }
