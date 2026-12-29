@@ -112,8 +112,9 @@
     const days = Math.round((exp - today()) / DAY);
     let key, label;
     if (days < 0) { key = "expired"; label = it.scope === "other" ? "Past due" : "Expired"; }
-    else if (days <= 30) { key = "critical"; label = "Critical"; }
-    else if (days <= 90) { key = "due"; label = "Due soon"; }
+    else if (days < 45) { key = "urgent"; label = "Urgent"; }
+    else if (days <= 90) { key = "critical"; label = "Critical"; }
+    else if (days <= 120) { key = "due"; label = "Upcoming"; }
     else { key = "good"; label = "Good"; }
     const lead = (OVERLAY.leads && OVERLAY.leads[it.category] != null) ? OVERLAY.leads[it.category] : (it.renewalLeadDays || 60);
     const startBy = addDays(exp, -lead);
@@ -257,37 +258,49 @@
     if (/health|tb test|vaccin|immun|screen|hepatitis|flu shot/i.test(n)) return 'Health and screening';
     return 'Employment and personnel';
   }
+  const siteSelection=new Map();
+  function sitePanels(site,head,groups){
+    const container=el('section','sd-card site-panel'),bar=el('div','site-switch');
+    head.classList.add('site-title');container.append(head,bar);
+    const id=state.tab+'|'+site+'|'+(state.status||state.quickView||'');
+    const buttons=[];
+    function choose(n){groups.forEach((g,j)=>{g.panel.hidden=j!==n;buttons[j].setAttribute('aria-pressed',String(j===n))});siteSelection.set(id,groups[n].label)}
+    groups.forEach(({label,panel,count},n)=>{
+      const b=el('button','',esc(label)+' <b>'+esc(String(count))+'</b>');b.onclick=()=>choose(n);buttons.push(b);bar.appendChild(b);container.appendChild(panel);
+    });
+    const prev=groups.findIndex(g=>g.label===siteSelection.get(id));choose(prev<0?0:prev);return container;
+  }
   function operationsCard(site,items){
     const card=el('section','sd-card'),head=el('div','sd-head',esc(site)),go=el('button','flow-node','View facility →');
     go.onclick=()=>navigate([site]);head.appendChild(go);card.appendChild(head);
-    const rows=items.map(i=>({i,st:computeStatus(i),missing:i.isFile===false&&!i.centralProof}));
-    const rank=r=>({expired:0,critical:1,due:2}[r.st.key]??(r.missing?3:r.i.expires?4:5));
+    const panels=[];const rows=items.map(i=>({i,st:computeStatus(i),missing:i.isFile===false&&!i.centralProof}));
+    const rank=r=>({expired:0,urgent:0.5,critical:1,due:2}[r.st.key]??(r.missing?3:r.i.expires?4:5));
     rows.sort((a,b)=>rank(a)-rank(b)||String(a.i.expires||'').localeCompare(String(b.i.expires||''))||a.i.category.localeCompare(b.i.category));
     const refs=referenceFiles.map(r=>r.item).concat(DATA).filter(f=>f.entity===site&&f.scope==='facility'&&f.isFile);
-    for(const [label,test] of [['Needs attention',r=>rank(r)<4],['Upcoming dates',r=>rank(r)===4],['No tracked date',r=>rank(r)===5]]){
+    for(const [label,test] of [['Needs attention',r=>rank(r)<4],['Upcoming dates',r=>rank(r)===4],['No date',r=>rank(r)===5]]){
       const list=rows.filter(test);if(!list.length)continue;
-      card.appendChild(el('div','sd-head',label+' <span class="sd-tag">'+list.length+'</span>'));
+      const panel=el('div','');panels.push({label,panel,count:list.length});
       for(const {i,st,missing} of list){
         const permit=/alarm permit/i.test(i.category),key=st.key,title=i.category.replace(/^(Meeting|Inspection)\s*[—–-]\s*/i,'');
         const tag=key==='expired'?(permit?'Expired':'Past due'):key==='good'?'Scheduled':i.expires?st.label:missing?'Missing proof':i.permanent?'No expiry':'Verify date';
         const line=el('button','sd-line');line.onclick=()=>openDrawer(i,false);
         const hint=missing?(i.expires?'Missing proof · verify date':'Link the correct document'):i.expires&&key==='expired'?'Check for newer proof':opsGroup(i);
         line.innerHTML='<div class="sd-date">'+(i.expires?esc(fmtD(i.expires)):'No date')+'<small>'+(i.expires?(permit?'Expires':'Tracker due'):'On tracker')+'</small></div><div><strong>'+esc(title)+'</strong><small>'+esc(hint)+'</small></div><span class="sd-tag '+(missing&&rank({i,st,missing})>=3?'due':key)+'">'+esc(tag)+'</span>';
-        card.appendChild(line);
+        panel.appendChild(line);
         if(/governing board/i.test(title)&&site==='Frisco ER'&&i.expires==='2026-09-11'){
           const doc=refs.find(f=>/governing board mtg.2026.feb/i.test(proofName(f)));
           const url=doc&&fileViewerUrl(doc);
-          if(url){const links=el('div','sd-ref'),a=el('a','','February 2026 board file ↗');links.style.margin='0 16px 12px';a.href=url;a.target='_blank';a.rel='noopener';links.appendChild(a);card.appendChild(links)}
+          if(url){const links=el('div','sd-ref'),a=el('a','','February 2026 board file ↗');links.style.margin='0 16px 12px';a.href=url;a.target='_blank';a.rel='noopener';links.appendChild(a);panel.appendChild(links)}
         }
         if(/qapi/i.test(title)&&i.expires==='2026-12-18'){
           const links=el('div','sd-ref','Verify December minutes');links.style.cssText='padding:0 16px 12px;align-items:center;font-size:12px';
           const patterns=site==='Frisco ER'?[/agenda.*pg 1.*12_16_2026/i,/agenda.*pg 2.*12_16_2026/i]:[/qapi.agenda.12_14_2026/i];
           patterns.forEach((re,n)=>{const file=refs.find(f=>re.test(proofName(f)));const url=file&&fileViewerUrl(file);if(url){const a=el('a','',patterns.length===1?'Dec 14 agenda ↗':'Dec 16 agenda p.'+(n+1)+' ↗');a.href=url;a.target='_blank';a.rel='noopener';links.appendChild(a)}});
-          card.appendChild(links);
+          panel.appendChild(links);
         }
       }
     }
-    return card;
+    return sitePanels(site,head,panels);
   }
   function opsGroup(i) {
     const n = i.category || '';
@@ -342,6 +355,24 @@
   function dateStyles(){
     if(document.getElementById('dateViewCss'))return;
     const css=document.createElement('style');css.id='dateViewCss';css.textContent=`
+
+    .sd-card.site-panel{container-type:inline-size;box-shadow:0 5px 16px #1028440a}
+    .site-panel>.site-title{font-size:21px;font-weight:800;letter-spacing:-.45px;background:#12314b;color:#fff;padding:16px 18px}
+    .site-panel>.site-title button{font-size:12px;letter-spacing:0;background:#ffffff14;color:white;border:1px solid #ffffff55;border-radius:8px;padding:8px 11px;cursor:pointer}
+    .site-panel>.site-title button:hover{background:#ffffff30}
+    .site-switch{display:flex;gap:12px;padding:0 14px;overflow:auto;background:#568aab09}
+    .site-switch button{flex:1;padding:13px 0 11px;color:inherit;font:600 12px/1.35 inherit;font-family:inherit;font-size:12px;font-weight:600;background:none;border:0;border-bottom:3px solid transparent;cursor:pointer;opacity:.75}
+    .site-switch b{display:inline-block;padding:2px 5px;border-radius:6px;background:#879bae25;font-variant-numeric:tabular-nums}
+    .site-switch button[aria-pressed=true]{opacity:1;border-color:#0d9488;font-weight:750}
+    .site-switch button:first-child b{background:#ffe2e6;color:#ae1435}
+    .site-panel>[hidden]{display:none!important}.site-panel>.sd-card{border:0;border-radius:0;box-shadow:none}
+    .site-panel .sd-line{grid-template-columns:105px minmax(0,1fr) auto;font-size:13px;padding:12px 15px;gap:9px}
+    .site-panel .sd-date{font-weight:750}.site-panel .sd-line small{font-size:11px}.site-panel .sd-tag{letter-spacing:0;font-size:10px}
+    .site-panel summary{cursor:pointer;list-style:none}.site-panel summary:after{content:' ▾';opacity:.6}.site-panel details[open] summary:after{content:' ▴'}
+    .site-panel .sd-ref:empty{display:none}.site-panel .sd-ref{margin-top:5px}
+    .s-urgent,.sd-tag.urgent,.kpi.urgent .k-val{color:#b10936!important}.sd-tag.urgent,.status-badge.s-urgent,.pill.s-urgent{background:#b10936!important;color:white!important}.kpi.urgent{border-top:3px solid #b10936}
+    @media(min-width:1100px){#kpiGrid{grid-template-columns:minmax(190px,1.65fr) repeat(5,minmax(0,1fr))}}
+    @container(max-width:410px){.site-panel .sd-line{grid-template-columns:91px minmax(0,1fr);gap:5px;padding:10px}.site-panel .sd-line>.sd-tag{grid-row:2;grid-column:1;justify-self:start;white-space:normal}.site-panel .sd-line>div:nth-child(2){grid-row:1/3;grid-column:2}.site-switch{gap:5px;padding:0 7px}}
     .sd-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,425px),1fr));gap:16px;align-items:start;margin:14px 0}
     .sd-card{min-width:0;border:1px solid var(--hair);border-radius:15px;overflow:hidden;background:var(--surface-solid);color:inherit}
     .sd-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 18px;font-size:17px;font-weight:700;flex-wrap:wrap}
@@ -371,7 +402,7 @@
     const docs=tracked.concat(referenceFiles.map(r=>r.item).filter(i=>i.scope==='facility' && i.entity===site));
     if (!docs.length) return;
     if (overview){const col=el('div','');col.style.minWidth='0';c.appendChild(col);c=col}
-    if (CLOUD && !supportingIndexLoaded) c.appendChild(el('p','item-sub','Partial view · The supporting file index has not loaded yet. Check the live SharePoint folder before treating a file as missing.'));
+    if (CLOUD && !supportingIndexLoaded) c.appendChild(el('p','item-sub','Checking supporting files…'));
     const box=el('section','sd-card');
     const find=re=>docs.find(i=>re.test(proofName(i)) && fileViewerUrl(i));
     let count=0;
@@ -390,8 +421,9 @@
       else if(i&&i.expires&&i.isFile){const st=computeStatus(i);date=fmtD(i.expires);caption='Expires';tag=st.label;type=st.key;body='Check for a renewal.';title=key}
       else {title=key+(i&&i.number&&!/EIN/i.test(key)?' #'+i.number:'');tag='Missing proof';type='due';date='No file';caption='Tracker only';body=/x-ray/i.test(key)?'Link the radiation registration certificate and verify expiry.':'Link the source document.';if(i&&i.expires){date=fmtD(i.expires);caption='Tracker only'}}
       count++;
-      const row=el('div','sd-line');row.style.order=type==='expired'?1:type==='critical'?2:type==='late'?3:4;
+      const row=el('div','sd-line');row.style.order=type==='expired'?1:type==='urgent'?1.5:type==='critical'?2:type==='late'?3:4;
       row.innerHTML='<div class="sd-date">'+esc(date)+'<small>'+esc(caption)+'</small></div><div><strong>'+esc(title)+'</strong><small>'+esc(body)+'</small><div class="sd-ref"></div></div><span class="sd-tag '+type+'">'+esc(tag)+'</span>';
+      if(overview){const mid=row.children[1],details=el('details',''),summary=el('summary','');summary.appendChild(mid.firstElementChild);details.append(summary,...Array.from(mid.children));mid.appendChild(details)}
       const tools=row.querySelector('.sd-ref');
       refs.forEach((f,n)=>{const url=fileViewerUrl(f);if(url&&f.isFile){const a=el('a','',(/\bre[-_ ]?inspection/i.test(proofName(f).replace(/_/g," "))?'Reinspection':key==='COLA'?'Survey report':key==='Laboratory'?(n?'Service record':'QA report'):key==='Fire inspection'?'Inspection':'Open file')+' ↗');a.href=url;a.title=proofName(f);a.target='_blank';a.rel='noopener noreferrer';tools.appendChild(a)}else{const btn=el('button','','Open record →');btn.onclick=()=>openDrawer(f,false);tools.appendChild(btn)}});
       box.appendChild(row);
@@ -414,14 +446,18 @@
     else if(site==='Castle Hills ER' && supportingIndexLoaded) note('Hospital transfer · locate signed agreement','No clearly named agreement in the indexed files. Check the full SharePoint inventory and binder before requesting a replacement.');
     for(const i of tracked){
       const st=computeStatus(i);
-      if(['expired','critical','due'].includes(st.key)) note(i.category+' · '+st.label,'Tracker date '+i.expires+'. Confirm the term on the current document.',[i]);
+      if(['expired','urgent','critical','due'].includes(st.key)) note(i.category+' · '+st.label,'Tracker date '+i.expires+'. Confirm the term on the current document.',[i]);
       else if(!i.isFile && !i.centralProof) note(i.category+' · proof needed','Open the tracker record. The actual document still needs to be linked.',[i]);
     }
     if(overview){
       const head=el('div','sd-head',esc(site)),go=el('button','flow-node','View facility →');
       go.onclick=()=>navigate([site]);head.appendChild(go);box.prepend(head);
-      head.after(el('div','sd-head','Needs attention <span class="sd-tag due">'+(CLOUD&&!supportingIndexLoaded?'Partial list':count+' to check')+'</span>'));
-      box.style.marginBottom='14px';c.appendChild(box);c.appendChild(expiryList(site,tracked,false));return;
+      const expiry=expiryList(site,tracked,false);expiry.firstElementChild.remove();
+      const groups=[{label:'Needs attention',panel:box,count:CLOUD&&!supportingIndexLoaded?'…':count},{label:'Expirations',panel:expiry,count:tracked.filter(i=>i.expires).length}];
+      const undated=tracked.filter(i=>!i.expires);
+      if(undated.length){const panel=el('div','');for(const i of undated){const b=el('button','sd-line','<div class="sd-date">No date</div><div><strong>'+esc(i.category)+'</strong></div><span class="sd-tag">'+(!i.isFile&&!i.centralProof?'Missing proof':i.permanent?'No expiry':'Verify')+'</span>');b.onclick=()=>openDrawer(i,false);panel.appendChild(b)}groups.push({label:'No date',panel,count:undated.length})}
+      if(!count)box.appendChild(el('p','item-sub',CLOUD&&!supportingIndexLoaded?'Checking files…':'No flagged items.'));
+      c.appendChild(sitePanels(site,head,groups));return;
     }
     const pair=el('div','sd-grid');pair.appendChild(expiryList(site,tracked,false));
     box.prepend(el('div','sd-head','Needs attention <span class="sd-tag">'+count+' to check</span>'));if(count)pair.appendChild(box);c.appendChild(pair);
@@ -447,7 +483,7 @@
     // 45s poll saw no change so it never re-applied them. Re-applying here, at the single place
     // DATA is built, means every rebuild keeps them.
     attachUploads();
-    DATA = organizeRecords(DATA);
+    DATA = organizeRecords(DATA.filter(i=>i.scope!=='provider'||!/hiring\s*\/\s*in progress\s*[-–—]\s*not scheduled yet/i.test(i.entity||'')));
     // Exclude known mismatches from the Other view. Preserve original source and replacement uploads.
     DATA = DATA.map(i=>{
       if(i.scope!=='other'||!i.isFile)return i;
@@ -499,7 +535,7 @@
       const qv = state.quickView;
       if (qv === "missing" && it.isFile) return false;
       if (qv === "watch" && !isWatched(it.id)) return false;
-      if ((qv === "expired" || qv === "critical" || qv === "due") && computeStatus(it).key !== qv) return false;
+      if ((qv === "expired" || qv === "urgent" || qv === "critical" || qv === "due") && computeStatus(it).key !== qv) return false;
       if (q) {
         let fname = "";
         try { fname = decodeURIComponent(String(it.fileLink || "").split("/").pop() || "").replace(/[_%]/g, " "); } catch (e) { fname = String(it.fileLink || ""); }
@@ -510,7 +546,7 @@
       return true;
     });
   }
-  const STATUS_RANK = { expired: 0, critical: 1, due: 2, pending: 3, recurring: 4, good: 5, permanent: 6 };
+  const STATUS_RANK = { expired: 0, urgent: 0.5, critical: 1, due: 2, pending: 3, recurring: 4, good: 5, permanent: 6 };
   function sortItems(arr) {
     return arr.slice().sort((a, b) => {
       const sa = computeStatus(a), sb = computeStatus(b);
@@ -798,14 +834,14 @@
   function render() { renderKPIs(); renderAlert(); renderTabs(); renderToolbar(); renderContent(); updateBell(); }
 
   function statsFor(arr) {
-    const s = { total: arr.length, expired: 0, critical: 0, due: 0, good: 0, permanent: 0, recurring: 0, pending: 0 };
+    const s = { total: arr.length, expired: 0, urgent: 0, critical: 0, due: 0, good: 0, permanent: 0, recurring: 0, pending: 0 };
     arr.forEach(i => s[computeStatus(i).key]++);
-    const datable = s.expired + s.critical + s.due + s.good + s.permanent;
-    const score = datable ? Math.round(100 * (s.good + s.permanent + 0.7 * s.due + 0.35 * s.critical) / datable) : 100;
+    const datable = s.expired + s.urgent + s.critical + s.due + s.good + s.permanent;
+    const score = datable ? Math.round(100 * (s.good + s.permanent + 0.7 * s.due + 0.35 * s.critical + 0.15 * s.urgent) / datable) : 100;
     return Object.assign(s, { score, datable });
   }
 
-  function renderKPIs() {
+  function renderKPIs() { dateStyles();
     const g = $("#kpiGrid"); g.innerHTML = "";
     if (!UNLOCKED.has(state.tab)) return;   // hide summary until the tab passcode is entered
     const arr = tabItems(state.tab);
@@ -815,14 +851,14 @@
     health.title = "Show all items (clear status filters)";
     health.innerHTML = '<div class="h-meta"><div class="k-label">Show all items</div>' +
       '<div class="h-title">' + (state.tab === "provider" ? "Provider" : state.tab === "staff" ? "Staff" : state.tab === "facility" ? "Facility" : "Operational") + ' readiness</div>' +
-      '<div class="h-desc">' + s.total + ' tracked items · <b>' + s.expired + (state.tab==='other'?'</b> past due · <b>':'</b> expired · <b>') + s.critical + '</b> critical</div></div>';
+      '<div class="h-desc">' + s.total + ' tracked items · <b>' + s.expired + (state.tab==='other'?'</b> past due · <b>':'</b> expired · <b>') + s.urgent + '</b> urgent · <b>' + s.critical + '</b> critical</div></div>';
     health.onclick = () => { state.status = ""; state.quickView = ""; render(); };
     g.appendChild(health);
 
     const cards = [
       ["expired", state.tab === "other" ? "Past due" : "Expired", s.expired, "Past due — act now"],
-      ["critical", "Critical", s.critical, "≤ 30 days"],
-      ["due", "Due soon", s.due, "≤ 90 days"],
+      ["urgent", "Urgent", s.urgent, "0–44 days"], ["critical", "Critical", s.critical, "45–90 days"],
+      ["due", "Upcoming", s.due, "91–120 days"],
       ["good", "Good", s.good, "Current & valid"]
     ];
     cards.forEach(([k, label, val, sub]) => {
@@ -852,11 +888,11 @@
     }
     const arr = tabItems(state.tab).filter(i => i.active !== false);
     const s = statsFor(arr);
-    if (s.expired + s.critical === 0) { b.innerHTML = ""; return; }
+    if (s.expired + s.urgent + s.critical === 0) { b.innerHTML = ""; return; }
     b.className = "alert-banner glass";
-    b.innerHTML = '<span class="pulse"></span><div class="ab-text"><b>' + (s.expired + s.critical) +
-      ' item' + (s.expired + s.critical > 1 ? "s" : "") + ' need immediate attention</b> — ' +
-      s.expired + (state.tab==='other' ? ' past due and ' : ' expired and ') + s.critical + ' critical (≤30 days) in this tab.</div>';
+    b.innerHTML = '<span class="pulse"></span><div class="ab-text"><b>' + (s.expired + s.urgent + s.critical) +
+      ' item' + (s.expired + s.urgent + s.critical > 1 ? "s" : "") + ' need immediate attention</b> — ' +
+      s.expired + (state.tab==='other' ? ' past due and ' : ' expired and ') + s.urgent + ' urgent · ' + s.critical + ' critical in this tab.</div>';
   }
 
   function renderTabs() {
@@ -924,8 +960,8 @@
       return computeStatus(i).key === k;
     }).length;
     const wrap = el("div", "quickviews");
-    const defs = [["", "All", base.length], ["expired", state.tab === "other" ? "Past due" : "Expired", cnt("expired")], ["critical", "Critical", cnt("critical")],
-      ["due", "Due soon", cnt("due")], ["missing", "Missing proof", cnt("missing")], ["watch", "★ Watching", cnt("watch")]];
+    const defs = [["", "All", base.length], ["expired", state.tab === "other" ? "Past due" : "Expired", cnt("expired")], ["urgent", "Urgent", cnt("urgent")], ["critical", "Critical", cnt("critical")],
+      ["due", "Upcoming", cnt("due")], ["missing", "Missing proof", cnt("missing")], ["watch", "★ Watching", cnt("watch")]];
     defs.forEach(([k, label, n]) => {
       const b = el("button", "qv" + (state.quickView === k ? " on" : ""), esc(label) + (k && n != null ? ' <span class="n">' + n + '</span>' : ""));
       b.onclick = () => { state.quickView = state.quickView === k ? "" : k; render(); };
@@ -1086,7 +1122,7 @@
       const open = n ? !!state.openPhases[key] : false;
       const gs = n ? statsFor(list) : null;
       const worst = n ? worstOf(list) : "";
-      const pills = gs ? ["expired", "critical", "due"].filter(k => gs[k])
+      const pills = gs ? ["expired", "urgent", "critical", "due"].filter(k => gs[k])
         .map(k => '<span class="pill s-' + k + '">' + gs[k] + " " + k + '</span>').join("") : "";
       const h = el("div", "phase-head" + (n ? " has-items wb-" + worst : " empty") + (open ? " open" : ""));
       if (n) h.id = phaseId(key);
@@ -1115,7 +1151,7 @@
       const open = state.openGroups[name];
       const g = el("div", "group glass" + (open ? " open" : ""));
       const initials = name.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
-      const pills = ["expired", "critical", "due"].filter(k => gs[k]).map(k => '<span class="pill s-' + k + '">' + gs[k] + ' ' + k + '</span>').join("");
+      const pills = ["expired", "urgent", "critical", "due"].filter(k => gs[k]).map(k => '<span class="pill s-' + k + '">' + gs[k] + ' ' + k + '</span>').join("");
       const inactiveTag = (isProvider && items[0].active === false) ? ' <span class="pill s-pending">inactive</span>' : "";
       const rosterNote = items[0].rosterNote ? ' <span class="pill s-pending">' + esc(items[0].rosterNote) + '</span>' : "";
       const isTest = items[0].entityKey === "aijaz-imad";
@@ -1170,7 +1206,7 @@
       head.innerHTML = (state.selectMode ? '<input type="checkbox" class="row-check grp-check" title="Select all in this facility">' : "") +
         '<div class="avatar"><svg style="width:20px;height:20px" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2">' + ICONS.building + '</svg></div>' +
         '<div><div class="g-name"><span style="opacity:.55">' + (fi + 1) + '.</span> ' + esc(f) + '</div><div class="g-meta">' + items.length + ' licenses & certificates · health ' + gs.score + '</div></div>' +
-        '<div class="mini-stats">' + miniRing(gs.score) + ["expired", "critical", "due"].filter(k => gs[k]).map(k => '<span class="pill s-' + k + '">' + gs[k] + ' ' + k + '</span>').join("") + '<button class="icon-btn gemail-btn" title="Email me this facility\'s report" style="padding:5px 10px">✉ Email</button><button class="icon-btn binder-btn" title="Print survey-ready binder" style="padding:5px 10px">🗂 Binder</button></div>';
+        '<div class="mini-stats">' + miniRing(gs.score) + ["expired", "urgent", "critical", "due"].filter(k => gs[k]).map(k => '<span class="pill s-' + k + '">' + gs[k] + ' ' + k + '</span>').join("") + '<button class="icon-btn gemail-btn" title="Email me this facility\'s report" style="padding:5px 10px">✉ Email</button><button class="icon-btn binder-btn" title="Print survey-ready binder" style="padding:5px 10px">🗂 Binder</button></div>';
       const bb = head.querySelector(".binder-btn"); if (bb) bb.onclick = (e) => { e.stopPropagation(); printBinder(f); };
       const ge = head.querySelector(".gemail-btn"); if (ge) ge.onclick = (e) => { e.stopPropagation(); emailGroupToSelf(f, items); };
       wireGroupCheck(head, items);
@@ -1204,9 +1240,17 @@
     return names.sort((a, b) => (STATUS_RANK[worstKey(groups[a])] - STATUS_RANK[worstKey(groups[b])]) || a.localeCompare(b));
   }
   function initials(name) { return name.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase(); }
-  function providerPhotoItem(items) {
-    return (items || []).find(i => i && i.scope === "provider" && i.isFile && i.fileLink &&
-      /(?:^|\b)(?:photo|headshot|portrait)(?:\b|$)|badge[ _-]*photo/i.test([i.category, i.uploadName, i.fileLink].filter(Boolean).join(" ")));
+function photoLike(i) {
+  if(!i||i.scope!=='provider'||!i.isFile||!i.fileLink)return false;
+  let path=String(i.fileLink).split(/[?#]/)[0];
+  try{path=decodeURIComponent(path)}catch(_){return false}
+  const name=path.split('/').pop().replace(/[_-]/g,' ');
+  return !/outlook.files|thumbnail|passport|driver.?s? license|do not use|photo id|photo identification|badge id|waiver|release|consent/i.test(path.replace(/[_-]/g,' ')) && /\b(photo|headshot|portrait|picture)\b/i.test(name) && /\.(pdf|png|jpe?g|webp)$/i.test(name);
+}
+  function providerPhotoItem(items){
+    const key=items?.[0]?.entityKey;
+    if(!key)return null;
+    return items.find(photoLike)||DATA.find(i=>i.entityKey===key&&photoLike(i))||referenceFiles.map(r=>r.item).find(i=>i.entityKey===key&&photoLike(i));
   }
   function providerPhotoUrl(entityKey) { return "/api/provider?photo=1&e=" + encodeURIComponent(entityKey || ""); }
   function providerAvatar(name, items, className) {
@@ -1236,11 +1280,11 @@
     const isPeople = tab === "provider" || tab === "staff";
     const total = items.length;
     const onFile = items.filter(i => i.isFile || i.centralProof).length;
-    const exp = gs.expired || 0, crit = gs.critical || 0, due = gs.due || 0;
+    const exp = gs.expired || 0, crit = gs.critical + gs.urgent, due = gs.due || 0;
     const docsPct = total ? Math.round(onFile / total * 100) : 0;
     const validPct = total ? Math.round((gs.good+gs.permanent) / total * 100) : 0;
     const urgent = exp + crit;
-    const badge = exp ? ["action needed", "b-act"] : ((crit || due) ? ["in progress", "b-prog"] : ["review dates", "b-prog"]);
+    const badge = exp ? ["expired","b-act"] : gs.urgent ? ["urgent","b-act"] : crit ? ["critical","b-act"] : due ? ["upcoming","b-prog"] : ["review dates","b-prog"];
     const barc = p => p < 40 ? "f-amber" : (p < 80 ? "f-pri" : "f-green");
     const icon = tab === "provider" ? providerAvatar(name, items, "c-ic")
       : isPeople ? '<div class="c-ic">' + esc(initials(name)) + '</div>'
@@ -1264,7 +1308,7 @@
     const onFile = items.filter(i => i.isFile || i.centralProof).length;
     const pct = n ? Math.round(onFile / n * 100) : 0;
     const barc = p => p < 40 ? "f-amber" : (p < 80 ? "f-pri" : "f-green");
-    const badge = !n ? null : (gs.expired ? ["action needed", "b-act"] : ((gs.critical || gs.due) ? ["in progress", "b-prog"] : ["review dates", "b-prog"]));
+    const badge = !n ? null : (gs.expired ? ["action needed", "b-act"] : ((gs.urgent || gs.critical || gs.due) ? ["in progress", "b-prog"] : ["review dates", "b-prog"]));
     const t = el("div", "tile tile-entity sec" + (n ? "" : " empty"));
     t.innerHTML =
       '<div class="c-top"><div class="c-ic">' + (num || "•") + '</div>' + (badge ? '<span class="badge ' + badge[1] + '">' + badge[0] + '</span>' : '') + '</div>' +
@@ -1280,7 +1324,7 @@
     const s = computeStatus(it);
     const base = [it.authority, it.number ? "#" + it.number : ""].filter(Boolean).join(" · ");
     const sub = showEntity ? (it.entity + (base ? " · " + base : "")) : base;
-    const bmap = { expired: ["expired", "b-act"], critical: ["critical", "b-act"], due: ["due soon", "b-prog"], good: ["valid", "b-ready"], permanent: ["on file", "b-ready"], recurring: ["recurring", "b-prog"], pending: ["pending", "b-prog"], none: ["—", "b-prog"] };
+    const bmap = { expired: ["expired", "b-act"], urgent: ["urgent", "b-act"], critical: ["critical", "b-act"], due: ["upcoming", "b-prog"], good: ["valid", "b-ready"], permanent: ["on file", "b-ready"], recurring: ["recurring", "b-prog"], pending: ["pending", "b-prog"], none: ["—", "b-prog"] };
     // A dated record (meeting minutes, an inspection report, an "as of" snapshot) reads as the
     // record it is, dated, rather than borrowing the vocabulary of a credential.
     if(it.scope==='other') bmap.expired=['past due','b-act'];
@@ -1405,7 +1449,7 @@
     if (st.key === "expired") return { key: "expired", label: "EXPIRED", ok: false, st };
     if (st.key === "pending") return { key: "none", label: "OUTSTANDING", ok: false, st };
     if (!it.expires && !it.permanent && !it.isFile && !it.docStatus) return { key: "none", label: "NOT DONE", ok: false, st };
-    if (st.key === "critical" || st.key === "due") return { key: st.key, label: "DUE SOON", ok: true, st };
+    if (["urgent","critical","due"].includes(st.key)) return { key: st.key, label: st.label.toUpperCase(), ok: true, st };
     return { key: "ok", label: "", ok: true, st };
   }
   function pqBox(on, label) {
@@ -1528,7 +1572,7 @@
       const parts = [];
       if (spec.verify) parts.push(pqState(vIt));
       if (spec.doc) parts.push(pqState(dIt));
-      const RANK = { expired: 0, none: 1, critical: 2, due: 2, ok: 3 };
+      const RANK = { expired: 0, none: 1, urgent: 1.5, critical: 2, due: 2, ok: 3 };
       parts.sort((a, b) => RANK[a.key] - RANK[b.key]);
       const state = parts[0] || pqState(null);
       const driver = vIt || dIt;
@@ -1597,7 +1641,7 @@
       reviewer: saved.reviewer || "",
       reviewDate: saved.reviewDate || "",
       notes: saved.notes || "",
-      headshot: findDoc(/photo|headshot|badge/i),
+      headshot: providerPhotoItem(mine),
       summary: { allScreenOk, boardVerified, certsCurrent },
       decision,
     };
@@ -2372,8 +2416,8 @@
     });
     c.appendChild(flow);
     if (!state.search && !state.status && !state.quickView && tab === 'facility' && state.drill.length === 1) reviewPanel(c,state.drill[0]);
-    if (tab === 'facility' && !state.drill.length && !state.search) c.appendChild(el('p','item-sub','Expiration counts alone cannot confirm state readiness. Select All for follow-ups from the Dec 23, 2026 review. Check for newer evidence before requesting replacements.'));
-    if (tab === 'other' && !state.drill.length && !state.search) c.appendChild(el('p','item-sub','Select a row to open its record. Past due means the tracker date passed. Verify completion against the latest files.'));
+    if (tab === 'facility' && !state.drill.length && !state.search) c.appendChild(el('p','item-sub','Review dated Dec 23, 2026 · Expand an item for evidence. Readiness remains unverified.'));
+    if (tab === 'other' && !state.drill.length && !state.search) c.appendChild(el('p','item-sub','Select a row for evidence. Past due refers to the tracker date.'));
 
     const grid = el("div", "hgrid hgrid-wide" + (state._flip ? " flip-in" : ""));
     state._flip = false;
@@ -2859,7 +2903,7 @@
     const inbox = (window.SENTINEL_AUTH && window.SENTINEL_AUTH.email) || "your inbox";
     const rows = sortItems(items).map(it => {
       const st = computeStatus(it);
-      const c = st.key === "expired" ? "#dc2626" : st.key === "critical" ? "#ea580c" : st.key === "due" ? "#ca8a04" : "#0d9488";
+      const c = st.key === "expired" ? "#dc2626" : st.key === "urgent" ? "#ba1033" : st.key === "critical" ? "#ea580c" : st.key === "due" ? "#ca8a04" : "#0d9488";
       return '<tr><td style="padding:6px 10px;border-bottom:1px solid #eee">' + esc(it.category) + '</td>' +
         '<td style="padding:6px 10px;border-bottom:1px solid #eee">' + (it.expires ? fmtD(it.expires) : (it.permanent ? "No expiry" : "—")) + '</td>' +
         '<td style="padding:6px 10px;border-bottom:1px solid #eee;color:' + c + ';font-weight:700">' + st.label + '</td>' +
@@ -2983,10 +3027,10 @@
     const all = unlockedItems();
     if (!all.length) { openModal("Analytics & insights", LOCK_MSG); return; }
     const s = statsFor(all);
-    const donut = donutSVG([["Expired", s.expired, "var(--st-expired)", "expired"], ["Critical", s.critical, "var(--st-critical)", "critical"], ["Due soon", s.due, "var(--st-due)", "due"], ["Good", s.good, "var(--st-good)", "good"], ["Permanent", s.permanent, "var(--st-perm)", "permanent"], ["Recurring", s.recurring, "var(--st-rec)", "recurring"], ["Pending", s.pending, "var(--st-pend)", "pending"]]);
+    const donut = donutSVG([["Expired", s.expired, "var(--st-expired)", "expired"], ["Urgent", s.urgent, "#ba1033", "urgent"], ["Critical", s.critical, "var(--st-critical)", "critical"], ["Upcoming", s.due, "var(--st-due)", "due"], ["Good", s.good, "var(--st-good)", "good"], ["Permanent", s.permanent, "var(--st-perm)", "permanent"], ["Recurring", s.recurring, "var(--st-rec)", "recurring"], ["Pending", s.pending, "var(--st-pend)", "pending"]]);
     const months = monthBuckets(all); const mmax = months.reduce((a, b) => Math.max(a, b.n), 1);
     const monthBar = months.map(m => { const pct = Math.round(100 * m.n / mmax); return '<div class="bar-row clk" data-y="' + m.y + '" data-m="' + m.m + '" style="cursor:pointer"><div class="bl">' + esc(m.label) + '</div><div class="bar-track"><div class="bar-fill" style="width:' + Math.max(pct, m.n ? 4 : 0) + '%"></div></div><div class="bv">' + m.n + '</div></div>'; }).join("");
-    const riskMap = {}; all.forEach(it => { const k = computeStatus(it).key; if (k === "expired" || k === "critical") riskMap[it.entity] = (riskMap[it.entity] || 0) + 1; });
+    const riskMap = {}; all.forEach(it => { const k = computeStatus(it).key; if (k === "expired" || k === "urgent" || k === "critical") riskMap[it.entity] = (riskMap[it.entity] || 0) + 1; });
     const risk = Object.keys(riskMap).map(n => [n, riskMap[n]]).sort((a, b) => b[1] - a[1]).slice(0, 8);
     const topRisk = risk.length ? risk.map(r => { const pct = Math.round(100 * r[1] / risk[0][1]); return '<div class="bar-row clk-ent" data-ent="' + esc(r[0]) + '" style="cursor:pointer"><div class="bl">' + esc(r[0]) + '</div><div class="bar-track"><div class="bar-fill" style="width:' + Math.max(pct, 4) + '%;background:linear-gradient(90deg,var(--st-critical),var(--st-expired))"></div></div><div class="bv">' + r[1] + '</div></div>'; }).join("") : '<div class="item-sub">No expired or critical items 🎉</div>';
     const heat = months.map(x => { const cc = heatColor(x.n); return '<div class="heat-cell clk" data-y="' + x.y + '" data-m="' + x.m + '" style="background:' + cc[0] + ';color:' + cc[1] + '"><div class="hm" style="color:inherit;opacity:.85">' + x.label + '</div><div class="hn">' + x.n + '</div></div>'; }).join("");
@@ -2995,7 +3039,7 @@
       '<div class="charts-grid">' +
       '<div class="chart-card"><h3>Status mix (active)</h3>' + donut + '</div>' +
       '<div class="chart-card"><h3>Expirations — next 12 months</h3>' + monthBar + '</div></div>' +
-      '<div class="chart-card" style="margin-top:18px"><h3>Highest-risk entities (expired + critical)</h3>' + topRisk + '</div>' +
+      '<div class="chart-card" style="margin-top:18px"><h3>Highest-risk entities (expired + urgent + critical)</h3>' + topRisk + '</div>' +
       '<div class="chart-card" style="margin-top:18px"><h3>Expiration heatmap — next 12 months</h3><div class="heat">' + heat + '</div>' + heatLegend + '</div>' +
       '<div class="chart-card" style="margin-top:18px"><h3>Compliance score trend (monthly)</h3>' + trendHTML() + '</div>';
     openModal("Analytics & insights", body);
@@ -3155,7 +3199,7 @@
   function recordSnapshot() {
     const all = DATA.filter(i => i.active !== false); const s = statsFor(all);
     const key = new Date().toISOString().slice(0, 7);
-    OVERLAY.snapshots[key] = { score: s.score, expired: s.expired, critical: s.critical, due: s.due, total: s.total, date: new Date().toISOString().slice(0, 10) };
+    OVERLAY.snapshots[key] = { score: s.score, expired: s.expired, urgent:s.urgent, critical: s.critical, due: s.due, total: s.total, date: new Date().toISOString().slice(0, 10) };
     saveOverlay();
   }
   function trendHTML() {
@@ -3166,16 +3210,16 @@
   }
 
   // ================= NOTIFICATION BELL =================
-  function bellCount() { let n = 0; unlockedItems().forEach(i => { const k = computeStatus(i).key; if (k === "expired" || k === "critical") n++; }); return n; }
+  function bellCount() { let n = 0; unlockedItems().forEach(i => { const k = computeStatus(i).key; if (k === "expired" || k === "urgent" || k === "critical") n++; }); return n; }
   function updateBell() { const b = $("#bellCount"); if (!b) return; const n = bellCount(); b.textContent = n; b.style.display = n ? "inline-flex" : "none"; }
   function openBell() {
     const all = unlockedItems();
     if (!all.length) { openModal("Alerts &amp; upcoming", LOCK_MSG); return; }
-    const urgent = sortItems(all.filter(i => { const k = computeStatus(i).key; return k === "expired" || k === "critical"; }));
+    const urgent = sortItems(all.filter(i => { const k = computeStatus(i).key; return k === "expired" || k === "urgent" || k === "critical"; }));
     const soon = sortItems(all.filter(i => computeStatus(i).key === "due"));
     function list(items) { return items.slice(0, 50).map((it, i) => { const st = computeStatus(it); return '<div class="pal-item" data-id="' + esc(it.id) + '"><div class="ico s-' + st.key + '" style="width:30px;height:30px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' + ICONS[iconFor(it)] + '</svg></div><div style="flex:1"><div class="pal-cat">' + esc(it.category) + '</div><div class="pal-ent">' + esc(it.entity) + " · " + it.scope + '</div></div><div class="status-badge s-' + st.key + '">' + countdownText(st) + '</div></div>'; }).join(""); }
     const body = '<h3 style="margin:0 0 8px;font-size:13px;color:var(--st-expired)">Needs attention now (' + urgent.length + ')</h3>' + (urgent.length ? list(urgent) : '<div class="item-sub">None.</div>') +
-      '<h3 style="margin:18px 0 8px;font-size:13px;color:var(--st-due)">Coming up — due soon (' + soon.length + ')</h3>' + (soon.length ? list(soon) : '<div class="item-sub">None.</div>');
+      '<h3 style="margin:18px 0 8px;font-size:13px;color:var(--st-due)">Coming up — upcoming (' + soon.length + ')</h3>' + (soon.length ? list(soon) : '<div class="item-sub">None.</div>');
     openModal("Alerts &amp; upcoming", body);
     [...$("#modalInner").querySelectorAll(".pal-item")].forEach(r => r.onclick = () => { const it = DATA.find(x => x.id === r.dataset.id); if (!it) return; closeModal(); const go = () => { state.tab = it.scope; render(); openDrawer(it, false); }; if (UNLOCKED.has(it.scope)) go(); else promptTabCode(it.scope, go); });
   }
@@ -3220,7 +3264,7 @@
     const scopes = [["provider", "Providers"], ["facility", "Facilities"], ["other", "Other / Operational"]].filter(x => UNLOCKED.has(x[0]));
     let html = '<div class="binder"><h1>WCGTX Compliance Report</h1><div class="bsub">Sentinel · generated ' + new Date().toLocaleString() + '</div>';
     const all = unlockedItems(); const s = statsFor(all);
-    html += '<p style="font-size:14px"><b>' + s.total + '</b> tracked · <b style="color:#dc2626">' + s.expired + '</b> expired · <b style="color:#ea580c">' + s.critical + '</b> critical · <b style="color:#ca8a04">' + s.due + '</b> due soon · health <b>' + s.score + '</b></p>';
+    html += '<p style="font-size:14px"><b>' + s.total + '</b> tracked · <b style="color:#dc2626">' + s.expired + '</b> expired · <b style="color:#ea580c">' + s.urgent + '</b> urgent · <b>' + s.critical + '</b> critical · <b style="color:#ca8a04">' + s.due + '</b> upcoming · health <b>' + s.score + '</b></p>';
     scopes.forEach(([sc, label]) => {
       const items = sortItems(DATA.filter(i => i.scope === sc && i.active !== false));
       if (!items.length) return;
@@ -3372,8 +3416,8 @@
     if (has("provider")) { arr = arr.filter(i => i.scope === "provider"); used = true; }
     if (has("facilit")) { arr = arr.filter(i => i.scope === "facility"); used = true; }
     if (has("expired")) { arr = arr.filter(i => computeStatus(i).key === "expired"); used = true; }
-    else if (has("critical")) { arr = arr.filter(i => computeStatus(i).key === "critical"); used = true; }
-    else if (has("due") || has("expiring") || has("soon")) { arr = arr.filter(i => ["due", "critical", "expired"].indexOf(computeStatus(i).key) >= 0); used = true; }
+    else if (has("urgent")) {arr=arr.filter(i=>computeStatus(i).key==="urgent");used=true;} else if (has("critical")) { arr = arr.filter(i => computeStatus(i).key === "critical"); used = true; }
+    else if (has("due") || has("expiring") || has("soon")) { arr = arr.filter(i => ["due", "critical", "urgent", "expired"].indexOf(computeStatus(i).key) >= 0); used = true; }
     if (has("missing") && (has("proof") || has("document") || has("doc"))) { arr = arr.filter(i => (i.isFile === false && !i.centralProof)); used = true; }
     // month
     const mi = MONTHS.findIndex(m => has(m.slice(0, 4)) && (has(m) || true) && new RegExp(m.slice(0, 3)).test(q));
