@@ -3424,7 +3424,10 @@ function photoLike(i) {
     if(['provider','staff','facility','other'].includes(alert)&&UNLOCKED.has(alert)&&(!CURRENT_USER||CURRENT_USER.tabs.includes(alert))){
       const severity=new URLSearchParams(location.search).get('severity');
       state.tab=alert;state.status=['expired','urgent','critical','due'].includes(severity)?severity:'';
-      state.view='list';state.sort='status';state.showInactive=false;state.facility='all';state.quickView='';state.category='';state.search='';state.drill=[];render();return;
+      state.view='list';state.sort='status';state.showInactive=false;state.facility='all';state.quickView='';state.category='';state.search='';
+      const site=new URLSearchParams(location.search).get('site');
+      state.drill=['facility','other'].includes(alert)&&['Castle Hills ER','Frisco ER'].includes(site)?[site]:[];
+      render();return;
     }
     const m = /[#&]item=([^&]+)/.exec(location.hash); if (!m) return;
     const id = decodeURIComponent(m[1]); const it = DATA.find(x => x.id === id);
