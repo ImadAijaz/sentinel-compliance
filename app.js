@@ -2495,6 +2495,11 @@ function photoLike(i) {
     // to the drilled-in facility. Prepended so they lead the grid.
     if (isAdmin() && state.drill.length === 1 && (tab === "facility" || tab === "other") && !(state.search || "").trim()) {
       const fent = state.drill[0];
+      if(tab==='other'){
+        const addDate=el('button','tile tile-add','<div class="tile-nm">＋ Add deadline</div><div class="tile-meta">Track a date with or without proof</div>');
+        addDate.onclick=()=>openDrawer(null,true);
+        grid.appendChild(addDate);
+      }
       const fbin = el("div", "tile tile-add tile-bin");
       fbin.innerHTML = '<div class="add-plus">🗑</div><div class="tile-nm">Recycle bin</div><div class="tile-meta">Restore deleted folders</div>';
       fbin.onclick = () => openFacilityRecycleBin(fent);
@@ -2644,7 +2649,7 @@ function photoLike(i) {
   function openDrawer(it, isNew) {
     drawerItem = it;
     const d = $("#drawer"); d.classList.add("show"); $("#drawerBack").classList.add("show");
-    if (isNew) return renderDrawerEdit({ scope: state.tab, entity: "", category: "", authority: "", number: "", expires: "", issued: "", renewalLeadDays: 60, notes: "", active: true, id: "new-" + Date.now() }, true);
+    if (isNew) return renderDrawerEdit({ scope: state.tab, entity: state.drill[0]||"", category: "", authority: "", number: "", expires: "", issued: "", renewalLeadDays: 60, notes: "", active: true, id: "new-" + Date.now() }, true);
     renderDrawerView(it);
   }
   function closeDrawer() { $("#drawer").classList.remove("show"); $("#drawerBack").classList.remove("show"); drawerItem = null; }
@@ -2761,13 +2766,17 @@ function photoLike(i) {
       fld("Category", "eCat", it.category) +
       fld("Issuing authority", "eAuth", it.authority) +
       fld("ID / License number", "eNum", it.number) +
-      fld("Expiration date", "eExp", it.expires, "date") +
+      fld(it.scope==="other"?"Tracker due date":"Expiration date", "eExp", it.expires, "date") +
       fld("Renewal lead days", "eLead", it.renewalLeadDays || 60, "number") +
       fld("Source folder / file (relative path)", "eLink", it.fileLink) +
       '<div class="dfield"><div class="dl">Notes</div><textarea id="eNotes" rows="3">' + esc(it.notes || "") + '</textarea></div>' +
       '</div>' +
       '<div class="drawer-actions"><button class="save" id="eSave">Save</button><button id="eCancel">Cancel</button></div>';
     $("#dClose").onclick = closeDrawer;
+    if(isNew && it.scope==='other'){
+      $('#eScope').disabled=true;$('#eEntity').readOnly=true;
+      $('#eLead').value='30';
+    }
     $("#eCancel").onclick = () => isNew ? closeDrawer() : renderDrawerView(it);
     $("#eSave").onclick = () => {
       const get = id => $(id).value.trim();
@@ -2777,6 +2786,12 @@ function photoLike(i) {
         fileLink: get("#eLink"), notes: get("#eNotes"), _edited: true
       });
       if (!rec.entity || !rec.category) { toast("Entity and category are required."); return; }
+      if(isNew && rec.scope==='other'){
+        const norm=v=>String(v||'').toLowerCase().replace(/^inspection\s*[-–—:]\s*/,'').replace(/[^a-z0-9]/g,'');
+        if(!rec.expires){toast('Enter the tracker due date.');return;}
+        if(DATA.some(i=>i.scope===rec.scope&&i.entity===rec.entity&&norm(i.category)===norm(rec.category))){toast('Already tracked. Edit the existing record.');return;}
+        rec.entityKey=DATA.find(i=>i.scope===rec.scope&&i.entity===rec.entity)?.entityKey||rec.entity;
+      }
       saveItem(rec, isNew); logAudit(isNew ? "add" : "edit", rec); closeDrawer(); render(); toast(isNew ? "Item added." : "Changes saved.");
     };
   }
