@@ -45,23 +45,35 @@ const tgDay=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Chicago'}).fo
 function tgMessage(rows,day,test){
   const clean=s=>String(s||'').replace(/[\r\n\t]+/g,' ').slice(0,42).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   const root='https://sentinel-compliance-kappa.vercel.app/';
-  const lines=['<b>Sentinel · '+(test?'Test · ':'')+day+'</b>',rows.length+' dated alerts · Central time', '🔴 '+rows.filter(x=>x.key==='expired').length+' expired / past due   🚨 '+rows.filter(x=>x.key==='urgent').length+' urgent','🟠 '+rows.filter(x=>x.key==='critical').length+' critical   🟡 '+rows.filter(x=>x.key==='due').length+' upcoming'];
+  const levels=Object.keys(TG_LEVELS);
+  const icons={expired:'🔴',urgent:'🚨',critical:'🟠',due:'🟡'};
+  const stamp=days=>{
+    const d=new Date(day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+days);
+    return d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+  };
+  const total=k=>rows.filter(r=>r.key===k).length;
+  const lines=['<b>Sentinel'+(test?'  ·  TEST':'')+'  |  '+stamp(0)+'</b>',
+    '<b>'+rows.length+' tracked alerts</b>', '',
+    '🔴 <b>'+total('expired')+'</b> Expired / past due     🚨 <b>'+total('urgent')+'</b> Urgent',
+    '🟠 <b>'+total('critical')+'</b> Critical     🟡 <b>'+total('due')+'</b> Upcoming',
+    '', '<i>One example per status. Tap a count for the full list.</i>'];
   for(const [scope,title] of Object.entries(TG_SECTIONS)){
-    const items=rows.filter(r=>r.scope===scope);
-    lines.push('','<b>'+title+' · '+items.length+'</b>');
-    if(!items.length)lines.push('No dated alerts');
-    for(const [key,label] of Object.entries(TG_LEVELS)){
+    const items=rows.filter(r=>r.scope===scope),counts=[],examples=[];
+    lines.push('','<b>'+title.toUpperCase()+'  ·  '+items.length+'</b>');
+    for(const key of levels){
       const matches=items.filter(i=>i.key===key).sort((a,b)=>key==='expired'?b.days-a.days:a.days-b.days);
-      const first=matches[0];
-      const name=key==='expired'&&scope==='other'?'🔴 Past due':label;
-      if(!first)continue;
-      const date=new Date(day+'T12:00:00Z');date.setUTCDate(date.getUTCDate()+first.days);
-      const stamp=date.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
-      lines.push('<a href="'+root+'?alerts='+scope+'&amp;severity='+key+'">'+name+' '+matches.length+'</a> · '+stamp,
-        '   '+clean(first.entity)+' · '+clean(first.category));
+      const n=matches.length;
+      counts.push(icons[key]+' '+(n?'<a href="'+root+'?alerts='+scope+'&amp;severity='+key+'"><b>'+n+'</b></a>':'0'));
+      if(!n)continue;
+      const first=matches.find(i=>!/^notes?$/i.test(i.category))||matches[0];
+      const due=scope==='other'||/query|review|inspection|meeting|training due/i.test(first.category);
+      const when=due?'Due':key==='expired'?'Expired':'Expires';
+      examples.push(icons[key]+' <b>'+clean(first.entity)+'</b> · '+when+' '+stamp(first.days)+'\n    '+clean(first.category));
     }
+    lines.push(counts.join('     '));
+    if(examples.length)lines.push('<blockquote>'+examples.join('\n')+'</blockquote>');
   }
-  lines.push('','One example per status · Tap counts for all items','Operational dates include review deadlines.','<a href="'+root+'">Open Sentinel</a>');
+  lines.push('','<a href="'+root+'">Open Sentinel ↗</a>');
   return lines.join('\n');
 }
 async function telegram(req,action){
