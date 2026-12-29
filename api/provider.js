@@ -72,22 +72,33 @@ function sendRedirect(res, location, cookie) {
   res.writeHead(302, { Location: location, "Cache-Control": "no-store" });
   res.end();
 }
-async function sendPhoto(res, item) {
-  const path = docsPathFromUrl(item && item.fileLink);
-  if (!path) { res.status(404).end(); return; }
-  const token = await accessToken();
-  const headers = { Authorization: "Bearer " + token };
-  let r = await fetch(docsRoot() + "/root:/" + encPath(path) + ":/thumbnails/0/large/content", { headers });
-  // Photos are sometimes PDFs. Graph's thumbnail endpoint turns those into an image. For a real
-  // image file, fall back to the file itself if no thumbnail is available.
-  if (!r.ok) {
-    r = await fetch(docsRoot() + "/root:/" + encPath(path) + ":/content", { headers });
-    if (!r.ok || !/^image\//i.test(r.headers.get("content-type") || "")) { res.status(404).end(); return; }
+async function sendPhoto(res, input) {
+  const records = Array.isArray(input) ? input : [input];
+  const paths = [...new Set(records.filter(photoLike).map(i=>docsPathFromUrl(i.fileLink)).filter(Boolean))].slice(0,5);
+  if(!paths.length){ res.status(404).end(); return; }
+  const headers = { Authorization: 'Bearer ' + await accessToken() };
+  for(const path of paths){
+    const base = docsRoot()+'/root:/'+encPath(path)+':/';
+    const variants = ['thumbnails/0/large/content','thumbnails/0/medium/content'];
+    if(/\.(png|jpe?g|webp)$/i.test(path))variants.push('content');
+    for(const suffix of variants){
+      try {
+        const r=await fetch(base+suffix,{headers});
+        if(r.status===429){res.status(503).end();return;}
+        if(!r.ok)continue;
+        const type=r.headers.get('content-type')||'';
+        const bytes=Buffer.from(await r.arrayBuffer());
+        if(!bytes.length)continue;
+        const mime=bytes[0]===255&&bytes[1]===216?'image/jpeg':bytes[0]===137&&bytes[1]===80?'image/png':/^image\/(webp|gif)$/i.test(type)?type:null;
+        if(!mime)continue;
+        res.setHeader('Content-Type',mime);
+        res.setHeader('Cache-Control','private, max-age=300');
+        res.setHeader('X-Content-Type-Options','nosniff');
+        res.status(200).send(bytes);return;
+      }catch(_){continue;}
+    }
   }
-  res.setHeader("Content-Type", r.headers.get("content-type") || "image/jpeg");
-  res.setHeader("Cache-Control", "private, max-age=300");
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.status(200).send(Buffer.from(await r.arrayBuffer()));
+  res.status(404).end();
 }
 
 module.exports = async (req, res) => {
@@ -132,7 +143,7 @@ module.exports = async (req, res) => {
     if (u.searchParams.get("photo") === "1") {
       const key = provider ? provider.entityKey : String(u.searchParams.get("e") || "").trim();
       if (!key) { res.status(400).end(); return; }
-      const photo = (await photoRecords()).find(i => i.entityKey === key) || null;
+      const photo = (await photoRecords()).filter(i => i.entityKey === key);
       await sendPhoto(res, photo);
       return;
     }
