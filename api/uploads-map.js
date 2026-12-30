@@ -58,10 +58,24 @@ module.exports = async (req, res) => {
       for (const id in selectedUploads) {
         merged[id] = evidence.choose(merged[id], selectedUploads[id]);
       }
-      res.status(200).json({
+      const payload = {
         attachments: merged,
         supplemental: supplementals.filter(i => allowedItem(i, staff, provider)),
-      });
+      };
+      // Large staff indexes can exceed a function response limit. Compress only
+      // the already authorized response, preserving the same JSON contract.
+      res.setHeader('Vary', 'Accept-Encoding');
+      if (staff && /(?:^|,)\s*gzip\s*(?:,|$)/i.test(req.headers['accept-encoding'] || '')) {
+        const json = JSON.stringify(payload);
+        if (Buffer.byteLength(json) > 1000000) {
+          const bytes = require('node:zlib').gzipSync(json, {level: 3});
+          res.setHeader('Content-Type','application/json; charset=utf-8');
+          res.setHeader('Content-Encoding','gzip');
+          res.status(200).end(bytes);
+          return;
+        }
+      }
+      res.status(200).json(payload);
       return;
     }
 
