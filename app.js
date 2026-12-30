@@ -163,6 +163,48 @@
   // The scanner provides evidence. Only tracked obligations belong in renewal totals.
   let referenceFiles = [];
   // Roster and scanned documents use the same gate in the dashboard and server digest.
+  // Reviewed roster + folder equivalences. First entry is the preferred spelling.
+  // Scope-qualified tokens avoid embedding names in the bundle. No fuzzy matching.
+  function profileToken(scope,name){let a=2166136261,b=5381;for(const c of scope+'|'+String(name).trim().replace(/\s+/g,' ')){a=Math.imul(a^c.charCodeAt(0),16777619);b=Math.imul(b,33)^c.charCodeAt(0)}return (a>>>0).toString(36)+'-'+(b>>>0).toString(36)}
+  const reviewedProfiles = [
+    ["2rhm5u-shxt66","7kxg6l-17t9co5"],
+    ["14t25gq-9hgs0i","2w2yrp-49f53t"],
+    ["11kqly7-musd2l","siijn2-13zpl1i"],
+    ["xjkujf-1d6her3","15tigaa-1ylnef8"],
+    ["1dzks9q-13xgwl2","a7ldch-1e5ohh9"],
+    ["vwv3qd-1ci6wpr","1s2lho4-18gz31w"],
+    ["1tpqngg-1xe57sq","h5xuaz-vqolo1"],
+    ["5qdo-m9co4w","s1sfbz-117iu4b"],
+    ["uoywnk-13ygp5g","7hey3f-1hr1gtb"],
+    ["emmln4-t96wsc","1yuszq3-1sapr5j","1wyht5h-1pxcat7"],
+    ["1xs4mpu-1taj9ie","1929gyl-1ra3tyl","1p1r5er-sd8vfl"],
+    ["9kwq1y-bju6ue","4b7dg8-181da98"],
+    ["18wmspw-12lt9a","1en8zz6-15cqz4k"],
+    ["k5356v-t3m54t","am5kxh-vjs4p5"],
+    ["1ieno2t-fq06qh","1shnkif-1r1nzz3"],
+    ["bo3ek-q1mynw","49gh9v-1ahvnoh"],
+    ["132nhl1-18rk749","1d4hocw-36gc3w"],
+    ["1ubj7ck-zlwr78","hxmdxg-75twgq"],
+    ["1e1sij9-an76m5","1ngnauo-dqy6jm"],
+    ["4ihefs-m4ztu8","rt3dc9-roq2nj"],
+    ["1888ns3-1cs6if7","o5mq97-x73ifh"],
+    ["12qa2d3-u0bec7","pwx8ls-1vj6lg6"],
+    ["wx549q-ttzcc8","mo19rr-xocbst"]
+  ];
+  let profileNames=new Map();
+  function reviewedNames(rows){
+    const found=new Map(),names=new Map();
+    for(const i of rows){
+      if(i.scope!=='provider'&&i.scope!=='staff')continue;
+      const label=cardName(i), key=profileToken(i.scope,label);
+      found.set(key,label);
+    }
+    for(const [primary,...aliases] of reviewedProfiles){
+      if(!found.has(primary))continue;
+      for(const key of aliases)if(found.has(key))names.set(key,found.get(primary));
+    }
+    return names;
+  }
   let peopleReview=[];
   function personIssue(i){
     if(i.scope!=='staff'&&i.scope!=='provider')return '';
@@ -514,12 +556,17 @@
     // 45s poll saw no change so it never re-applied them. Re-applying here, at the single place
     // DATA is built, means every rebuild keeps them.
     attachUploads();
+    profileNames=new Map();
+    const hasReviewedStaff=DATA.some(i=>i.scope==='staff' && profileToken(i.scope,staffSpelling(i))==='1e1sij9-an76m5');
     peopleReview=[];
     DATA=organizeRecords(DATA.filter(item=>{
+      if(hasReviewedStaff && item.scope==='staff' && /frisco/i.test(item.staffFacility||item.facility||'') && profileToken(item.scope,staffSpelling(item))==='1ngnauo-dqy6jm')return true;
       const reason=personIssue(item);
       if(reason)peopleReview.push({item,reason});
       return !reason;
     }));
+    // Link only after source-specific deduplication. IDs, dates and file URLs stay unchanged.
+    profileNames=reviewedNames(DATA);
     // Exclude known mismatches from the Other view. Preserve original source and replacement uploads.
     DATA = DATA.map(i=>{
       if(i.scope!=='other'||!i.isFile)return i;
@@ -549,8 +596,9 @@
 
   // Display aliases only. Keep original staff identities, evidence, and source rows intact.
   function cardName(i) {
-    if(i.scope!=='staff') return i.entity;
-    return staffDisplay.get(staffAlias(i)) || staffSpelling(i);
+    if(i.scope!=='staff'&&i.scope!=='provider')return i.entity;
+    const label=i.scope==='staff'?(staffDisplay.get(staffAlias(i)) || staffSpelling(i)):i.entity;
+    return profileNames.get(profileToken(i.scope,label))||label;
   }
   function categoryMenu(i) {
     if (i.scope==='staff' || i.scope==='provider') {
@@ -1411,7 +1459,7 @@ function photoLike(i) {
           (isAdmin() ? '<button class="icon-btn" data-a="import" title="Copy documents from another OneDrive folder into this provider&#39;s Sentinel folder">📥 Import documents</button><button class="icon-btn" data-a="inact" title="Move to Inactive Providers (keeps the row, marks inactive)">📦 Mark inactive</button><button class="icon-btn danger" data-a="delprov" title="Permanently delete from the roster (recoverable from Recycle bin)">🗑 Delete</button>' : "")
         : '<button class="icon-btn" data-a="email">✉ Email</button><button class="icon-btn" data-a="binder">🗂 Binder</button>') +
       ((tab === "provider" || tab === "staff") ? '<button class="icon-btn" data-a="onboard">📋 Onboarding</button>' : '') + '</div>';
-    const it0 = items[0] || {};
+    const it0 = items.find(i=>i.entity===name && !i.supplemental) || items[0] || {};
     const bind = (a, fn) => { const b = wrap.querySelector('[data-a="' + a + '"]'); if (b) b.onclick = fn; };
     bind("profile", () => openProviderProfile(it0.entityKey, name));
     bind("portal", () => openProviderPortal(it0.entityKey, name));
