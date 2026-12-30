@@ -162,6 +162,37 @@
   // ---------- data assembly ----------
   // The scanner provides evidence. Only tracked obligations belong in renewal totals.
   let referenceFiles = [];
+  // Roster and scanned documents use the same gate in the dashboard and server digest.
+  let peopleReview=[];
+  function personIssue(i){
+    if(i.scope!=='staff'&&i.scope!=='provider')return '';
+    const raw=String(i.entity||'').normalize('NFKC').trim();
+    const name=raw.replace(/[_\s.-]+/g,' ').trim();
+    if(!name||/[?]/.test(raw))return 'Confirm identity';
+    if(/^(?:z{1,3}[._ -]|credentiali?ng on hold$|hiring\s*\/\s*in progress|vacant$|unassigned$|tbd$|unknown$)/i.test(raw))return 'Folder or placeholder';
+    if(/^(?:careers?|certificates?|certifications?|cmes?|education|licenses?|licences?|misc(?:ellaneous)?|sanction checks?|tsca|forms?|front desk|staff|documents?|files?|archive[s]?|marketing|invoices?|discipline notes|credentials?|training|onboarding|payroll|human resources|personnel files|new hires?|reports?|templates?|policies|applications?|compliance|health|hr|staff records|background checks?)$/i.test(name))return 'Folder or placeholder';
+    if(/\b(?:forms|invoices|templates|certificates|certifications|licenses|reports|sanction checks|discipline notes|staff documents|staff files|checklists|training materials|personnel files|policies|timesheets|meeting minutes)\s*$/i.test(name))return 'Folder or placeholder';
+    if(i.supplemental && (/[0-9@/\\]/.test(raw)||name.split(/\s+/).filter(t=>/\p{L}/u.test(t)).length<2))return 'Confirm identity';
+    return '';
+  }
+  function showPeopleReview(rows){
+    const groups=new Map();
+    for(const {item,reason} of rows){
+      const label=String(item.entity||'Unnamed');
+      if(!groups.has(label))groups.set(label,{reason,files:[]});
+      groups.get(label).files.push(item);
+    }
+    let html='<p class="item-sub">Excluded from people, counts and Telegram alerts. Check the source folder before assigning files to a person.</p>';
+    for(const [label,{reason,files}] of [...groups].sort(([a],[b])=>a.localeCompare(b))){
+      html+='<details style="padding:10px 0;border-bottom:1px solid var(--hair)"><summary style="cursor:pointer"><b>'+esc(label)+'</b> · '+files.length+' · '+esc(reason)+'</summary>';
+      for(const item of files){
+        const url=fileViewerUrl(item),title=esc(proofName(item)||item.category||'Unlinked record');
+        html+='<div style="padding:6px 0;overflow-wrap:anywhere">'+esc(item.staffFacility||item.facility||'')+' · '+(url?'<a target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">'+title+' ↗</a>':title)+'</div>';
+      }
+      html+='</details>';
+    }
+    openModal('Unassigned records · '+rows.length,html);
+  }
   const staffDisplay = new Map();
   function staffSpelling(i){return String(i.entity||'').replace(/,?\s+DON\s*$/i,' DON').replace(/\s+/g,' ').trim()}
   function staffAlias(i){return JSON.stringify([i.staffFacility||i.facility||'',staffSpelling(i).toLowerCase()])}
@@ -483,7 +514,12 @@
     // 45s poll saw no change so it never re-applied them. Re-applying here, at the single place
     // DATA is built, means every rebuild keeps them.
     attachUploads();
-    DATA = organizeRecords(DATA.filter(i=>i.scope!=='provider'||!/^(?:credentiali?ng on hold$|hiring\s*\/\s*in progress\s*[-–—]\s*not scheduled yet)/i.test(String(i.entity||'').trim().replace(/\s+/g,' '))));
+    peopleReview=[];
+    DATA=organizeRecords(DATA.filter(item=>{
+      const reason=personIssue(item);
+      if(reason)peopleReview.push({item,reason});
+      return !reason;
+    }));
     // Exclude known mismatches from the Other view. Preserve original source and replacement uploads.
     DATA = DATA.map(i=>{
       if(i.scope!=='other'||!i.isFile)return i;
@@ -997,6 +1033,13 @@
     c.innerHTML = "";
     c.appendChild(renderQuickViews());
     if (state.tab==='provider' || state.tab==='staff') {
+      if(isAdmin()&&!state.drill.length){
+        const review=peopleReview.filter(x=>x.item.scope===state.tab);
+        if(review.length){
+          const link=el('button','flow-node','Unassigned records · '+review.length);
+          link.onclick=()=>showPeopleReview(review);c.appendChild(link);
+        }
+      }
       const scanned=tabItems(state.tab).filter(i=>i.supplemental && !i._edited && i.expires);
       if(scanned.length) {
         const note=el('div','item-sub');note.style.cssText='margin:10px 0;line-height:1.5';
