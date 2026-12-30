@@ -1033,7 +1033,7 @@
     c.innerHTML = "";
     c.appendChild(renderQuickViews());
     if (state.tab==='provider' || state.tab==='staff') {
-      if(isAdmin()&&!state.drill.length){
+      if(isAdmin()&&(!state.drill?.length||state._drillTab!==state.tab)){
         const review=peopleReview.filter(x=>x.item.scope===state.tab);
         if(review.length){
           const link=el('button','flow-node','Unassigned records · '+review.length);
