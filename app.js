@@ -239,6 +239,7 @@
   function staffSpelling(i){return String(i.entity||'').replace(/,?\s+DON\s*$/i,' DON').replace(/\s+/g,' ').trim()}
   function staffAlias(i){return JSON.stringify([i.staffFacility||i.facility||'',staffSpelling(i).toLowerCase()])}
   let supportingIndexLoaded = false;
+  let indexNotice='Loading SharePoint documents… Counts are provisional.';
   function proofName(i) {
     const raw = String(i.fileLink || '').split('?')[0].split('/').pop();
     try { return decodeURIComponent(raw) || i.uploadName || i.category || ''; } catch (_) { return raw; }
@@ -764,12 +765,28 @@
   // /api/scan detects new files in OneDrive; /api/uploads-map returns the merged list.
   let _uploadsJSON = "";
   function readUploadsMap() {
-    return fetch("/api/uploads-map").then(r => r.json());
+    return fetch('/api/uploads-map').then(r=>{
+      if(!r.ok)throw Error('HTTP '+r.status);
+      return r.json();
+    });
   }
   function pullCloudUploads(cb) {
-    const done = (u) => { if (u && typeof u === "object" && u.ok !== false) { _uploadsJSON = JSON.stringify(u); applyUploads(u); } if (cb) cb(); startUploadSync(); startRosterSync(); };
-    // kick a scan (catch new OneDrive files), then read the merged map
-    fetch("/api/scan").catch(() => {}).then(() => readUploadsMap().then(done, () => done(null))).catch(() => done(null));
+    // Show the existing authorized index without blocking on the next drive walk.
+    const read=async()=>{
+      try{
+        const u=await readUploadsMap();
+        if(!u || u.ok===false || !Array.isArray(u.supplemental))throw Error('Incomplete response');
+        const json=JSON.stringify(u);
+        if(json!==_uploadsJSON){applyUploads(u);_uploadsJSON=json;}
+      }catch(e){
+        if(!supportingIndexLoaded)indexNotice='SharePoint index unavailable ('+(/^HTTP [0-9]+$/.test(e.message)?e.message:e.name)+'). Roster only. Retrying automatically.';
+      }
+      if(cb)cb();
+    };
+    read().finally(()=>{
+      startUploadSync();startRosterSync();
+      fetch('/api/scan').catch(()=>{}).then(read);
+    });
   }
   function startUploadSync() {
     if (window._upSync || !CLOUD) return;
@@ -1082,6 +1099,7 @@
     c.appendChild(renderQuickViews());
     if (state.tab==='provider' || state.tab==='staff') {
       if(isAdmin()&&(!state.drill?.length||state._drillTab!==state.tab)){
+        if(CLOUD&&!supportingIndexLoaded)c.appendChild(el('p','item-sub',indexNotice));
         const review=peopleReview.filter(x=>x.item.scope===state.tab);
         if(review.length){
           const link=el('button','flow-node','Unassigned records · '+review.length);
